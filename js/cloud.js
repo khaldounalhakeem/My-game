@@ -31,11 +31,9 @@ const Cloud = {
     this.dev = deviceId();
     this.ready = true;
     await this.readPlayers();
-    // this device forgot who's playing: ask, so the right player's worlds come back
-    if (!knowsMe && this.players.length && G.state === 'title') {
-      const name = await G.ui.whoIsPlaying(this.players);
-      if (name) Net.setNick(name);
-    }
+    // a device that doesn't know who's playing just asks the name (no list of names to pick from:
+    // nobody can pick someone else's name from a list)
+    if (!knowsMe && G.state === 'title') await G.ui.askName();
     await this.pullList();
   },
 
