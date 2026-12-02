@@ -716,6 +716,12 @@ class Mob {
       // another player's device runs this mob: send them the hit, just show the flash here
       if (byPlayer) { Net.mobHit(this, dmg, kb); this.hitByMeAt = Date.now(); }
       this.hurtT = 0.35;
+      // don't wait for the friend's game: knock it back and (if this hit kills it) let it die here right away
+      if (from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1; this.kbOx = (this.kbOx || 0) + dx / l * kb * 0.12; this.kbOz = (this.kbOz || 0) + dz / l * kb * 0.12; this.kbOy = 0.45; }
+      if (byPlayer && !this.T.boat) {
+        this.predHp = Math.min(this.predHp === undefined ? this.hp : this.predHp, this.hp) - dmg; this.predAt = Date.now();
+        if (this.predHp <= 0) { this.netDead = true; (Net.predDead = Net.predDead || new Map()).set(this.nid, Date.now()); return; }
+      }
       G.sound.mobVoice(this.type, this.pos, 'hurt');
       return;
     }
@@ -1704,6 +1710,13 @@ class Mob {
       this.pos.set(s[0], s[1], s[2]);
       this.yaw = s[3];
       this.walk += Math.min(hs, 8) * dt * 4;
+      // the knockback shown here before the friend's game sends where it really went (fades out)
+      if (this.kbOx || this.kbOz || this.kbOy) {
+        this.kbSx = (this.kbSx || 0) + (this.kbOx || 0) * Math.min(1, dt * 8); this.kbSz = (this.kbSz || 0) + (this.kbOz || 0) * Math.min(1, dt * 8);
+        const f = Math.exp(-dt * 6); this.kbOx *= f; this.kbOz *= f; this.kbOy = Math.max(0, (this.kbOy || 0) - dt * 1.5);
+      }
+      if (this.kbSx || this.kbSz) { const f = Math.exp(-dt * 2.5); this.kbSx *= f; this.kbSz *= f; if (Math.abs(this.kbSx) + Math.abs(this.kbSz) < 0.01) this.kbSx = this.kbSz = 0; }
+      this.pos.x += this.kbSx || 0; this.pos.z += this.kbSz || 0; this.pos.y += Math.sin(Math.min(1, (0.45 - (this.kbOy || 0)) / 0.45) * Math.PI) * 0.4 * ((this.kbOy || 0) > 0 ? 1 : 0);
       const sw = Math.sin(this.walk) * Math.min(1, hs / 2) * 0.8;
       if (this.type !== 'ghast' && this.type !== 'spider' && this.type !== 'cave_spider') this.parts.legs.forEach((L, i) => { L.rotation.x = (i % 2 === (i < 2 ? 0 : 1) ? sw : -sw); });
     }

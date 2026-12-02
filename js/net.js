@@ -1,5 +1,5 @@
 'use strict';
-const VERSION_TAG = 'v126 claude';
+const VERSION_TAG = 'v127 claude';
 /* Multiplayer: everyone who has this page open shares one claude.ai "room". Each player's
    presence says which world (seed) they are in, where they stand, and their latest block
    changes; players in the same world see each other. Without the room the game is single-player. */
@@ -135,17 +135,18 @@ function deviceId() {
 function makeDbRoom(db, me) {
   const dev = deviceId();
   const peers = new Map(), peerL = [], connL = [];
-  let topic = null, unsub = null, mine = {}, writing = false, lastBody = '', lastWrite = 0, connected = false, fireT = null;
+  let topic = null, unsub = null, mine = {}, writing = false, writingAt = 0, lastBody = '', lastWrite = 0, connected = false, fireT = null, lastSnap = 0;
   const status = { ok: 0, err: '', others: 0, readErr: '' };
   const setConn = c => { if (c !== connected) { connected = c; for (const f of connL) f(c); } };
   const snapshot = () => [...peers.values(), { peer: me, sameTab: true, isMe: true, kind: 'viewer', presence: mine }];
   const fire = () => { if (fireT) return; fireT = setTimeout(() => { fireT = null; const all = snapshot(); for (const f of peerL) f({ peers: all, joined: [], left: [], updated: all }); }, 30); };
   const players = t => db.collection('mp/' + t + '/players');
   async function flush() {
+    if (writing && Date.now() - writingAt > 3000) writing = false; // a write that never came back: don't wait for it forever
     if (writing || !topic) return;
     const now = Date.now(), body = JSON.stringify(mine);
-    if (now - lastWrite < 300 || (body === lastBody && now - lastWrite < 5000)) return;
-    writing = true; lastBody = body; lastWrite = now;
+    if (now - lastWrite < 200 || (body === lastBody && now - lastWrite < 5000)) return;
+    writing = true; writingAt = now; lastBody = body; lastWrite = now;
     const t = topic;
     try { await players(t).doc(dev).set(Object.assign({}, mine, { t: now })); status.ok++; status.err = ''; setConn(true); }
     catch (e) { status.err = (e && e.code) || 'error'; }
@@ -157,8 +158,10 @@ function makeDbRoom(db, me) {
     peers.clear(); fire();
     if (!topic) return;
     const subTopic = topic;
+    lastSnap = Date.now();
     unsub = players(topic).onSnapshot(snap => {
       if (subTopic !== topic) return; // a late answer for a world we already left
+      lastSnap = Date.now();
       setConn(true); status.readErr = '';
       peers.clear();
       const now = Date.now();
@@ -174,6 +177,9 @@ function makeDbRoom(db, me) {
     }, e => { status.readErr = (e && e.code) || 'error'; setConn(false); });
   }
   window.addEventListener('pagehide', () => { if (topic) players(topic).doc(dev).delete().catch(() => {}); });
+  // friends keep moving at least every few seconds: when nothing has come in for 6 seconds the listener
+  // has gone quiet (it happens after a network hiccup), so start listening again
+  setInterval(() => { if (topic && !document.hidden && Date.now() - lastSnap > 8000 && peers.size) { status.readErr = 'reconnecting'; subscribe(); } }, 2000);
   return {
     status, dev,
     presence(patch) {
@@ -448,6 +454,7 @@ const Net = {
 
   /* punch another player: they read it from our presence and take the damage themselves */
   hit(rp, dmg, kb, cause, byNid) {
+    if (!cause && rp.model && G.player) { const g = rp.model.group.position, P = G.player, dx = g.x - P.pos.x, dz = g.z - P.pos.z, l = Math.hypot(dx, dz) || 1; rp.kbOx = (rp.kbOx || 0) + dx / l * kb * 0.16; rp.kbOz = (rp.kbOz || 0) + dz / l * kb * 0.16; rp.kbAt = Date.now(); }
     this.hitSeq++;
     const h = [String(rp.peer), this.hitSeq, dmg, kb];
     if (cause) h.push(String(cause).slice(0, 80));
@@ -518,6 +525,12 @@ const Net = {
       const s = this.playback(rp);
       if (s) rp.bp = [s[0], s[1], s[2]];
       g.position.set(rp.bp[0], rp.bp[1], rp.bp[2]);
+      // your hit pushes them here at once; their real position catches up a moment later
+      if (rp.kbOx || rp.kbOz) {
+        rp.kbSx = (rp.kbSx || 0) + rp.kbOx * Math.min(1, dt * 8); rp.kbSz = (rp.kbSz || 0) + rp.kbOz * Math.min(1, dt * 8);
+        const f = Math.exp(-dt * 6); rp.kbOx *= f; rp.kbOz *= f; if (Math.abs(rp.kbOx) + Math.abs(rp.kbOz) < 0.01) rp.kbOx = rp.kbOz = 0;
+      }
+      if (rp.kbSx || rp.kbSz) { const f = Math.exp(-dt * 2); rp.kbSx *= f; rp.kbSz *= f; if (Math.abs(rp.kbSx) + Math.abs(rp.kbSz) < 0.01) rp.kbSx = rp.kbSz = 0; g.position.x += rp.kbSx || 0; g.position.z += rp.kbSz || 0; }
       if (s) {
         let d = s[3] + Math.PI - g.rotation.y;
         while (d > Math.PI) d -= Math.PI * 2;
@@ -905,11 +918,14 @@ const Net = {
         }
         if (!MOB_TYPES[type]) continue;
         let m = G.mobs.find(o => o.remoteCtl === rp.peer && o.nid === nid);
+        // one we just killed here: their game hasn't heard yet, so don't bring it back for a moment
+        if (!m && this.predDead && Date.now() - (this.predDead.get(nid) || 0) < 3000) continue;
         if (!m) {
           if (flags & 1) continue; // already dying when we first heard of it
           m = new Mob(type, x, y, z); m.remoteCtl = rp.peer; m.nid = nid; G.mobs.push(m);
         }
         m.hp = hp; m.netFlags = flags;
+        if (m.predAt && Date.now() - m.predAt > 2500) { m.predHp = undefined; m.predAt = 0; }
         if ((e[8] || undefined) !== m.customName) m.setName(e[8]);
         if (flags & 1) m.netDead = true;
         this.noteArrival(m, pr.ts); this.addPoint(m, pr.ts, x, y, z, yaw);

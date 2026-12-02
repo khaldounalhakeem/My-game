@@ -117,6 +117,7 @@ class Player {
     if (from && kb) {
       const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1;
       this.vel.x += dx / l * kb; this.vel.z += dz / l * kb; this.vel.y = Math.max(this.vel.y, 5);
+      this.kbx = (this.kbx || 0) + dx / l * kb; this.kbz = (this.kbz || 0) + dz / l * kb; // a push that fades over half a second
     }
     if (this.health <= 0) this.die();
   }
@@ -270,7 +271,9 @@ class Player {
       }
     }
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-    const wx = (-s * mz + c * mx) * speed, wz = (-c * mz - s * mx) * speed;
+    let wx = (-s * mz + c * mx) * speed, wz = (-c * mz - s * mx) * speed;
+    // being knocked back: the push keeps going for a moment, even while you walk
+    if (this.kbx || this.kbz) { wx += this.kbx; wz += this.kbz; const f = Math.exp(-dt * 5); this.kbx *= f; this.kbz *= f; if (Math.hypot(this.kbx, this.kbz) < 0.2) this.kbx = this.kbz = 0; }
     const accel = this.flying ? 8 : this.onGround ? 16 : swimming ? 6 : 3.5;
     this.vel.x += (wx - this.vel.x) * Math.min(1, accel * dt);
     this.vel.z += (wz - this.vel.z) * Math.min(1, accel * dt);
