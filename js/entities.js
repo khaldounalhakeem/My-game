@@ -714,6 +714,7 @@ class Mob {
     }
     if (this.armor && HORSE_ARMOR[this.armor]) dmg = Math.max(0.5, dmg * (1 - HORSE_ARMOR[this.armor].pts * 0.04));
     if (this.rolledT > 0) dmg *= 0.3; // a rolled-up armadillo is hard to hurt
+    if (this.T.bot && this.botArmor) dmg = Math.max(0.5, dmg * (1 - Math.min(20, this.botArmor) * 0.04)); // a bot friend's armor
     if (this.remoteCtl) {
       // another player's device runs this mob: send them the hit, just show the flash here
       if (byPlayer) { Net.mobHit(this, dmg, kb); this.hitByMeAt = Date.now(); }
@@ -1331,6 +1332,7 @@ class Mob {
 
   die(byPlayer) {
     this.dead = true; this.deathT = 0;
+    if (this.T.bot && G.Bots) G.Bots.died(this);
     if (this.spotKey) { G.deadShulkers = G.deadShulkers || {}; G.deadShulkers[this.spotKey] = (G.deadShulkers[this.spotKey] || 0) + 1; }
     // a big slime or magma cube splits into little ones
     if ((this.type === 'slime' || this.type === 'magma_cube') && !this.small) for (let i = 0; i < 2 + (Math.random() * 2 | 0); i++) spawnMob(this.type, this.pos.x + (Math.random() - 0.5), this.pos.y + 0.3, this.pos.z + (Math.random() - 0.5)).makeSmall();
@@ -2251,7 +2253,7 @@ class ItemDrop {
     this.mesh.rotation.y = this.age * 1.6;
     const P = G.player;
     // with a full inventory, items stay where they are instead of following you around
-    if (!P.dead && this.age > this.pickDelay && P.inv.hasRoom(this.id, this.e || this.c, this.n)) {
+    if (!P.dead && this.age > this.pickDelay && !(this.botWant && this.age < 5) && P.inv.hasRoom(this.id, this.e || this.c, this.n)) {
       const dx = P.pos.x - this.pos.x, dy = (P.pos.y + 0.8) - this.pos.y, dz = P.pos.z - this.pos.z;
       const d = Math.hypot(dx, dy, dz);
       if (d < 1.6) {

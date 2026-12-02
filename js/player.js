@@ -1216,7 +1216,7 @@ class Player {
     const n = all ? s.count : 1;
     const o = this.eyePos(), d = this.lookDir();
     const drop = G.spawnDrop(s.id, n, o.x + d.x * 0.6, o.y - 0.3, o.z + d.z * 0.6, d.clone().multiplyScalar(6).setY(d.y * 6 + 2), slotExtras(s));
-    drop.pickDelay = 1.5;
+    drop.pickDelay = 1.5; drop.thrown = true; if (G.Bots) drop.forBot = G.Bots.aimedAt(this); // the bot friend you look at catches it
     this.inv.takeFrom(this.sel, n);
   }
 }

@@ -2385,6 +2385,7 @@ function spawnTick() {
     if (m.dead || m.remoteCtl) continue;
     const d = Math.min(...players.map(q => Math.hypot(m.pos.x - q.x, m.pos.z - q.z)));
     // tamed and penned mobs never vanish: far away they wait in the save until you come back
+    if (m.T.bot) continue; // bot friends look after themselves (js/bots.js)
     if ((m.tame || m.penned || m.T.boat || m.leash || m.customName) && !m.rider && !W.isLoaded(m.pos.x, m.pos.z)) { G.pendingPets.push(serializeMob(m)); m.removeSilently(); continue; }
     if (m.tame || m.rider || m.penned || m.T.boat || m.leash || m.customName || m.T.boss) continue;
     if (d > (m.T.passive ? 160 : 64) || !W.isLoaded(m.pos.x, m.pos.z)) { m.remove(); continue; }
@@ -2790,6 +2791,7 @@ function useDim(to) {
   if (to === 'overworld' && G.dragons.some(d => !d.dead)) G.dragonTimer = 20;
   G.dimDrops = G.dimDrops || {};
   G.dimDrops[G.dim] = (G.dimDrops[G.dim] || []).concat(serializeDrops());
+  if (G.Bots) G.Bots.leaveDim(to); // bot friends with you come along; the others stay where they are
   clearEntities();
   G.scene.remove(G.world.group);
   G.dim = to;

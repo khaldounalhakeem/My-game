@@ -8,6 +8,11 @@
 const BOT_NAMES = ['Max', 'Zoe', 'Leo', 'Mia', 'Sam', 'Ava', 'Ben', 'Ivy', 'Kai', 'Lily'];
 const BOT_MAX = 10;
 const BOT_PERSONALITY = { Max: 'brave, loves fighting monsters and protecting friends', Zoe: 'funny, tells jokes and silly puns', Leo: 'a master builder, full of building ideas', Mia: 'loves animals and pets, very kind', Sam: 'an explorer who loves caves and finding treasure', Ava: 'a clever miner who knows where every ore hides', Ben: 'a farmer and cook who loves food', Ivy: 'an artist who loves pretty blocks and colors', Kai: 'super fast and loves races and parkour', Lily: 'a calm helper who gives great tips' };
+/* going on a trip for something rare: how deep it is, and about how long one takes to find */
+const BOT_LEVEL = { diamonds: 9, redstone: 9, lapis: 18, gold: 18, iron: 30, coal: 45, emeralds: 30, copper: 40, ores: 14, 'netherite scrap': 15, netherite: 15, 'ancient debris': 15 };
+const BOT_FIND_SECS = { diamonds: 40, emeralds: 60, gold: 20, redstone: 10, lapis: 12, iron: 12, coal: 6, copper: 8, wood: 4, stone: 1, ores: 8, 'netherite scrap': 50, netherite: 50, 'ancient debris': 50 };
+const BOT_RARE = /^(diamonds|emeralds|gold|redstone|lapis|netherite|netherite scrap|ancient debris)$/;
+const BOT_STATION = { table: 'crafting_table', furnace: 'furnace', smithing: 'smithing_table' };
 const botSkin = n => { let h = 7; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % SKINS.length; };
 
 /* draw a bot as a player with a skin picked from its name */
@@ -107,24 +112,29 @@ const Bots = {
   },
   removeAll() {
     for (const m of this.mine()) { G.particles.burst(m.pos.x, m.pos.y + 1, m.pos.z, [0xffffff, 0xdddddd], 12, 1.5); m.removeSilently(); }
-    this.setNames([]);
+    this.setNames([]); this.away = {}; this.bags = {}; this.saveData();
   },
-  spawn(name, near) {
+  spawn(name, near, at) {
     const P = near || G.player, a = Math.random() * Math.PI * 2;
     let x = P.pos.x + Math.cos(a) * 3, z = P.pos.z + Math.sin(a) * 3, y = G.world.surfaceY(Math.floor(x), Math.floor(z)) + 1;
-    if (!Number.isFinite(y) || Math.abs(y - P.pos.y) > 6) { x = P.pos.x; z = P.pos.z; y = P.pos.y; }
+    if (!Number.isFinite(y) || Math.abs(y - P.pos.y) > 6) { const s = this.standAt(P.pos.x + Math.cos(a) * 2, P.pos.y, P.pos.z + Math.sin(a) * 2, 2); if (s) { x = s.x; y = s.y; z = s.z; } else { x = P.pos.x; z = P.pos.z; y = P.pos.y; } }
+    if (at) { x = at.x; y = at.y; z = at.z; }
     const m = spawnMob('bot', x, y + 0.05, z);
     m.tame = true; m.claimed = true;
     m.setName(name);
-    m.bb = { mode: 'follow', lead: null, bag: {}, spot: a };
+    const kept = this.bags && this.bags[name];
+    m.bb = { mode: 'follow', lead: null, bag: kept ? kept.bag : {}, special: kept ? kept.special || [] : [], spot: a };
+    this.saveBag(m);
     G.particles.burst(x, y + 1, z, [0xffffff, 0x9ad0ff], 14, 1.5);
     return m;
   },
   /* keeps this device's bots in the world (back again a few seconds after one is lost) */
   tick(dt, now) {
-    if (G.state !== 'play' || !G.world || !G.player || G.dim !== 'overworld') return;
+    if (G.state !== 'play' || !G.world || !G.player) return;
+    this.loadData();
     this.checkT = (this.checkT || 0) - dt;
     if (this.checkT > 0 && !now) return;
+    const step = Math.min(3, 1 - this.checkT);
     this.checkT = 1;
     // Nabil asked for five bot friends in his world: they arrive once, by themselves
     if (!this.gaveFirst && G.seed === 1310457622 && /^nabil$/i.test(Net.nick || '') && Date.now() - (G.playSince || 0) > 6000) {
@@ -140,9 +150,18 @@ const Bots = {
     }
     if (this.sample === null && !this.samplePromise) this.getSample(); // find out early whether Claude can answer (asks nothing yet)
     this.social();
-    const want = this.names(), have = this.mine();
+    const want = this.names(), P = G.player, W = G.world, rd = W.renderDist * 16 - 8;
+    let have = this.mine();
     for (const m of have) if (!want.includes(m.customName)) m.removeSilently();
-    const missing = want.filter(n => !have.some(m => m.customName === n && !m.dead));
+    // bots far away (left behind, or off on a trip past the loaded land) carry on out of sight
+    if (!P.dead) for (const m of have) if (!m.dead && !m.removed && want.includes(m.customName) && (!W.isLoaded(m.pos.x, m.pos.z) || Math.hypot(m.pos.x - P.pos.x, m.pos.z - P.pos.z) > rd)) this.goAway(m);
+    this.awayTick(now ? 0 : Math.max(0, step));
+    if (this.dirty || Date.now() - (this.savedAt || 0) > 5000) { this.savedAt = Date.now(); this.saveData(); }
+    have = this.mine();
+    const missing = want.filter(n => !have.some(m => m.customName === n && !m.dead) && !(this.away && this.away[n]));
+    // the ones that came through the portal with you are right behind you
+    const along = missing.filter(n => this.comeAlong && this.comeAlong.has(n));
+    if (along.length && !P.dead) { for (const n of along) { this.comeAlong.delete(n); const m = this.spawn(n); m.bb.lead = { ent: G.player, peer: null, name: Net.nick }; } return; }
     if (!missing.length) { this.lostAt = 0; return; }
     if (!now) { this.lostAt = this.lostAt || Date.now(); if (Date.now() - this.lostAt < 4000) return; }
     this.lostAt = 0;
@@ -188,34 +207,51 @@ const Bots = {
 
   /* ---------- hearing chat ---------- */
   hear(text, from) {
-    const bots = this.mine().filter(m => !m.dead);
-    if (!bots.length) return;
+    const bots = this.mine().filter(m => !m.dead), awayN = Object.keys(this.away || {}).filter(n => this.names().includes(n));
+    if (!bots.length && !awayN.length) return;
     const low = ' ' + text.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ') + ' ';
-    let who = bots.filter(m => low.includes(' ' + m.customName.toLowerCase() + ' '));
     const everyone = / (everyone|everybody|all of you|you all|guys|bots|team) /.test(low);
-    const named = who.length > 0;
-    if (!named) who = bots;
-    if (/ (be quiet|shh+|stop talking|quiet) /.test(low)) { this.quiet = true; this.say(who[0], 'Okay, we\'ll be quiet.'); return; }
-    if (/ (you can talk|talk again|be loud|stop being quiet) /.test(low)) { this.quiet = false; this.say(who[0], 'Yay, we can talk again!'); return; }
+    let who = bots.filter(m => low.includes(' ' + m.customName.toLowerCase() + ' '));
+    let awayWho = awayN.filter(n => low.includes(' ' + n.toLowerCase() + ' ') || everyone);
+    const named = who.length > 0 || awayWho.length > 0;
+    // bots away on a trip only hear their own name (or "everyone"); so do bots busy far away on one
+    if (!named) { who = everyone ? bots : bots.filter(m => !(m.bb && m.bb.trip)); if (!who.length) { who = bots; if (!who.length) awayWho = awayN; } }
+    const first = who[0] || (awayWho.length ? this.fake(awayWho[0]) : null);
+    if (/ (be quiet|shh+|stop talking|quiet) /.test(low)) { this.quiet = true; if (first) this.say(first, 'Okay, we\'ll be quiet.'); return; }
+    if (/ (you can talk|talk again|be loud|stop being quiet) /.test(low)) { this.quiet = false; if (first) this.say(first, 'Yay, we can talk again!'); return; }
     // the order with the names taken out, then cut into steps: "get wood and then build a house"
     let rest = low;
-    for (const m of bots) rest = rest.split(' ' + m.customName.toLowerCase() + ' ').join(' ');
-    rest = rest.replace(/ (everyone|everybody|all of you|you all|guys|bots|team|please|can you|could you|will you|hey|ok|okay) /g, ' ').replace(/\s+/g, ' ');
+    for (const n of BOT_NAMES.concat(this.names())) rest = rest.split(' ' + n.toLowerCase() + ' ').join(' ');
+    rest = rest.replace(/ (everyone|everybody|all of you|you all|guys|bots|team|please|can you|could you|will you|hey|ok|okay|like|um|uh) /g, ' ').replace(/ (everyone|everybody|please|like) /g, ' ').replace(/\s+/g, ' ');
     const parts = rest.split(/ (?:and then|then|after that|and also|and|after) /).map(t => ' ' + t.trim() + ' ').filter(t => t.trim());
-    const steps = parts.map(t => this.parse(t, from));
+    let steps = parts.map(t => this.parse(t, from));
     const question = /\?/.test(text) || /^ (what|why|how|where|who|when|which|do you|are you|is there|did you|have you|tell me) /.test(low);
     const smart = this.claudeReady();
     const clear = steps.length > 0 && steps.every(Boolean) && !question;
-    // a job (get, hunt, build, go somewhere) asked of nobody in particular: one bot does it, or Claude shares it out
-    const job = steps.some(st => st && ['mine', 'hunt', 'build', 'goto'].includes(st.c));
-    if (job && !named && !everyone) {
-      if (smart && (steps.length > 1 || / (someone|somebody|anyone|who can|help) /.test(low))) { this.chatter(text, from, null); return; }
-      const sp = from.ent || G.player;
-      const free = bots.slice().sort((a, c) => ((a.bb && a.bb.mode !== 'follow' && a.bb.mode !== 'stay') - (c.bb && c.bb.mode !== 'follow' && c.bb.mode !== 'stay')) || a.pos.distanceTo(sp.pos) - c.pos.distanceTo(sp.pos));
+    steps = steps.filter(st => !st || st.c !== 'note');
+    // bots that are away (mining far off, in the Nether...) answer from where they are
+    if (awayWho.length) {
+      const st = steps.filter(Boolean);
+      for (const n of awayWho) this.awayOrder(n, st, from, text, smart && !clear);
+      if (!who.length || (named && !bots.some(m => low.includes(' ' + m.customName.toLowerCase() + ' ')))) return;
+    }
+    if (!who.length) return;
+    // a job (get, hunt, build, craft, go somewhere) asked of nobody in particular: one bot does it, or Claude shares it out
+    const job = steps.some(st => st && ['mine', 'hunt', 'build', 'goto', 'craft'].includes(st.c));
+    const giveSome = steps.length === 1 && steps[0] && steps[0].c === 'give' && steps[0].items && steps[0].items.length;
+    if ((job || giveSome) && !named && !everyone) {
+      if (smart && job && (steps.length > 1 || / (someone|somebody|anyone|who can|help) /.test(low))) { this.chatter(text, from, null); return; }
+      const sp = from.ent || G.player, now = Date.now();
+      // crafting or handing something over: the bot that has the things (or was just given them)
+      const things = steps.flatMap(st => st && st.c === 'craft' ? [{ key: st.key }] : st && st.items ? st.items : []);
+      const hasThings = m => things.reduce((a, it) => a + this.groupIds(it.key).reduce((c, id) => c + this.count(m.bb || { bag: {} }, id), 0), 0);
+      const busy = m => (m.bb && m.bb.mode !== 'follow' && m.bb.mode !== 'stay') ? 1 : 0;
+      const free = who.slice().sort((a, c) => (hasThings(c) - hasThings(a)) || (((c.bb && c.bb.gotAt) || 0) > now - 120000 ? 1 : 0) - (((a.bb && a.bb.gotAt) || 0) > now - 120000 ? 1 : 0) || (busy(a) - busy(c)) || a.pos.distanceTo(sp.pos) - c.pos.distanceTo(sp.pos));
       who = [free[0]];
     }
     // plain short orders happen right away; anything else is worked out by Claude
-    if (clear && (!smart || rest.trim().split(' ').length <= 6 + 4 * (steps.length - 1))) {
+    if (clear && (!smart || rest.trim().split(' ').length <= 7 + 4 * (Math.max(1, steps.length) - 1))) {
+      if (!steps.length) return;
       who.forEach((m, i) => this.doPlan(m, steps, from, i === 0));
       return;
     }
@@ -226,6 +262,8 @@ const Bots = {
   /* a list of things to do, one after the other */
   doPlan(m, steps, from, first) {
     const b = m.bb || (m.bb = { mode: 'follow', bag: {} });
+    steps = steps.filter(st => st && st.c !== 'note');
+    if (!steps.length) return;
     b.queue = steps.slice(1); b.from = from;
     this.doCmd(m, steps[0], from, first);
   },
@@ -241,10 +279,19 @@ const Bots = {
     if (has(/ (stop|stay|wait|freeze|sit|halt|don t move|stand still) /)) return { c: 'stay' };
     if (has(/ (dance|party) /)) return { c: 'dance' };
     if (has(/ jump /)) return { c: 'jump' };
-    if (has(/ (give|bring|hand) (me|us|it|them|everything|what)/) || has(/ give /)) return { c: 'give', lead: this.findPlayer(low, from) };
+    if (has(/ use (the |a |your |my )?(smithing table|crafting table|furnace|table) /) && !has(/ (craft|make|smith|upgrade|smelt|cook|forge|create|turn) /)) return { c: 'note' };
+    // crafting: "craft a diamond pickaxe", "make a netherite pickaxe", "smelt the debris"
+    if (has(/ (craft|make|smith|upgrade|smelt|cook|forge|create|turn) /) && !this.buildWhat(low)) {
+      const t = this.craftTarget(low);
+      if (t) return { c: 'craft', key: t.key, n: t.n, all: t.all, give: has(/ (for me|give|bring|me a|me an|me some|me the|me \d+) /) };
+    }
+    const items = this.findItems(low), gear = items.some(it => { const d = DEFS[ID[it.key]]; return d && (d.tool || d.armor || /_sword$/.test(d.key)); });
+    if (has(/ (give|hand|drop|throw) /) || (has(/ bring (me|us|it|them|everything|what|all) /) && (gear || !(this.findResource(low) || this.findFood(low))))) return { c: 'give', lead: this.findPlayer(low, from), items };
     if (has(/ (what do you have|what did you get|inventory|your stuff|show me) /)) return { c: 'bag' };
     if (has(/ (build|make|dig) /) && this.buildWhat(low)) return { c: 'build', what: this.buildWhat(low) };
     if (has(/ (light|torches|torch) /) && has(/ (light|put|place|torches) /)) return { c: 'build', what: 'torches' };
+    const res0 = this.findResource(low);
+    if (res0 && !gear && has(/ (bring|fetch|get me|for me) /)) return { c: 'mine', res: res0, n: this.findNumber(low), bring: true, trip: has(/ (go|explore|trip|adventure) /) };
     const food = this.findFood(low);
     if (food && has(/ (get|hunt|find|bring|catch|collect|gather|kill|need|want|hungry) /)) return { c: 'hunt', types: food.types, label: food.label, n: this.findNumber(low) };
     if (has(/ hungry /)) return { c: 'hunt', types: ['cow', 'pig', 'chicken', 'sheep'], label: 'food', n: 0 };
@@ -254,7 +301,7 @@ const Bots = {
     if (has(/ (attack|kill|fight|hit|punch|get rid of) /) && prey) return { c: 'attack', prey };
     if (has(/ (guard|protect|defend|keep me safe|save me|help me fight) /)) return { c: 'guard' };
     const res = this.findResource(low);
-    if (res && has(/ (mine|get|collect|chop|dig|find|gather|bring|cut|farm) /)) return { c: 'mine', res, n: this.findNumber(low) };
+    if (res && !gear && has(/ (mine|get|collect|chop|dig|find|gather|bring|cut|farm|search|look for) /)) return { c: 'mine', res, n: this.findNumber(low), trip: has(/ (go|explore|trip|adventure) /), bring: has(/ (bring|for me) /) };
     if (has(/ (follow|come|here|over here|with me|this way|let s go|lets go) /)) return { c: 'follow', lead: this.findPlayer(low, from) };
     if (has(/ (go away|leave|go explore|explore|wander|go play|free) /)) return { c: 'wander' };
     return null;
@@ -269,7 +316,7 @@ const Bots = {
   /* places the bots know about */
   places() {
     const out = [];
-    if (typeof CASTLE !== 'undefined' && G.seed === CASTLE.seed) {
+    if (typeof CASTLE !== 'undefined' && G.seed === CASTLE.seed && G.dim === 'overworld') {
       out.push({ re: / (castle|home|house|our base) /, label: 'the castle', x: CASTLE.x, z: CASTLE.z, r: CASTLE.R + 3 });
       out.push({ re: / (farm|animals|barn) /, label: 'the castle farm', x: CASTLE_FARM.x, z: CASTLE_FARM.z, r: CASTLE_FARM.R + 2 });
       out.push({ re: / (trading|villagers|village|hall|market) /, label: 'the trading hall', x: CASTLE_HALL.x, z: CASTLE_HALL.z, r: CASTLE_HALL.R + 2 });
@@ -312,6 +359,9 @@ const Bots = {
   },
   /* what to mine */
   RES: [
+    [/ (netherite scrap|netherite scraps|scrap|scraps) /, 'netherite scrap', d => d.key === 'ancient_debris'],
+    [/ (ancient debris|debris) /, 'ancient debris', d => d.key === 'ancient_debris'],
+    [/ (netherite|netherite ingot|netherite ingots|netherites) /, 'netherite', d => d.key === 'ancient_debris'],
     [/ (wood|log|logs|tree|trees|timber) /, 'wood', d => /_log$|_stem$/.test(d.key) && !/stripped/.test(d.key)],
     [/ (diamond|diamonds) /, 'diamonds', d => /diamond_ore$/.test(d.key)],
     [/ (iron) /, 'iron', d => /iron_ore$/.test(d.key)],
@@ -335,7 +385,7 @@ const Bots = {
   findResource(low) {
     for (const [re, label, test] of this.RES) if (re.test(low)) {
       const ids = new Set(); for (const d of DEFS) if (d && test(d)) ids.add(d.id);
-      return ids.size ? { label, ids } : null;
+      return ids.size ? { label, ids, nether: /netherite|debris/.test(label) } : null;
     }
     return null;
   },
@@ -345,10 +395,27 @@ const Bots = {
     const b = m.bb || (m.bb = { mode: 'follow', bag: {} });
     const ok = (t) => { if (first || Math.random() < 0.35) this.say(m, t); };
     const lead = { ent: from.ent, peer: from.peer, name: from.name };
+    // just asking (what it has, a jump, or something it can't give) doesn't stop the job it's doing
+    const busy = { timer: b.timer, block: b.block };
+    const keepJob = () => { b.timer = busy.timer; b.block = busy.block; };
+    if (cmd.c === 'bag' || cmd.c === 'jump' || cmd.c === 'note') { if (cmd.c === 'jump') b.jumps = 3; if (cmd.c === 'bag') { const g = this.gear(m); this.say(m, (this.bagCount(b) ? 'I have ' + this.bagText(b) + '.' : 'My pockets are empty.') + ' I\'m using ' + this.itemText(g.pick, 1) + ' and ' + this.itemText(g.sword, 1) + '.'); } if (b.queue && b.queue.length && !['mine', 'build', 'craft', 'attack', 'give', 'goto', 'portal', 'return'].includes(b.mode)) this.finish(m, b.mode); return; }
     b.timer = 0; b.block = null; b.stuckT = 0; b.followBest = Infinity; b.followStuck = 0;
     switch (cmd.c) {
       case 'stay': b.mode = 'stay'; ok(['Okay, I\'ll stay here.', 'Staying!', 'Not moving!'][Math.random() * 3 | 0]); break;
-      case 'follow': b.mode = 'follow'; b.lead = cmd.lead || lead; ok(cmd.lead && cmd.lead.name !== from.name ? 'Following ' + cmd.lead.name + '!' : ['Coming!', 'Right behind you!', 'On my way!'][Math.random() * 3 | 0]); break;
+      case 'follow': {
+        b.lead = cmd.lead || lead;
+        const Lf = this.leader(b), far = Lf && Lf.pos ? Math.hypot(Lf.pos.x - m.pos.x, Lf.pos.z - m.pos.z) : 0;
+        // called back from a trip: walk back the way it came (out of the mine), then bring what it found
+        if (b.crumbs && b.crumbs.length > 1 && Lf && Lf.pos && (far > 14 || m.pos.y < Lf.pos.y - 4)) {
+          b.mode = 'return'; b.path = b.crumbs.slice().reverse(); b.crumbs = null; b.bestD = Infinity; b.lostT = 0;
+          ok(['Coming back!', 'On my way back!', 'Coming! I\'ll walk back.'][Math.random() * 3 | 0]);
+        } else { b.mode = 'follow'; ok(cmd.lead && cmd.lead.name !== from.name ? 'Following ' + cmd.lead.name + '!' : ['Coming!', 'Right behind you!', 'On my way!'][Math.random() * 3 | 0]); }
+        if (b.trip && b.trip.got && this.count(b, b.trip.got) > 0 && !b.giveItems) b.giveItems = [{ key: DEFS[b.trip.got].key, n: this.count(b, b.trip.got) }];
+        if (b.giveItems && b.mode === 'follow') b.mode = 'give';
+        if (b.mode === 'return' && b.giveItems) b.wantGive = true;
+        b.trip = null;
+        break;
+      }
       case 'wander': b.mode = 'wander'; b.home = { x: m.pos.x, z: m.pos.z }; ok(['I\'ll go explore!', 'See you around!'][Math.random() * 2 | 0]); break;
       case 'dance': b.mode = 'dance'; b.timer = 8; b.after = b.after || 'follow'; b.lead = b.lead || lead; ok(['Dance party!', 'Watch my moves!', 'Woohoo!'][Math.random() * 3 | 0]); break;
       case 'jump': b.jumps = 3; break;
@@ -360,10 +427,52 @@ const Bots = {
         ok(p.me ? 'Okay... here I come! Hehe.' : p.player ? 'Okay, attacking ' + (p.player.remote ? p.player.remote.name : Net.nick) + '!' : p.type ? 'I\'ll get the ' + MOB_TYPES[p.type].name.toLowerCase() + '!' : 'Charge!');
         break;
       }
-      case 'mine': b.mode = 'mine'; b.res = cmd.res; b.left = cmd.n || (cmd.res.label === 'diamonds' || cmd.res.label === 'emeralds' ? 3 : 8); b.lead = lead; b.timer = 120;
-        ok('Okay, I\'ll get ' + b.left + ' ' + cmd.res.label + '!'); break;
-      case 'give': b.lead = cmd.lead || lead; if (this.bagCount(b)) { b.mode = 'give'; ok('Here you go!'); } else this.say(m, 'I don\'t have anything yet. Ask me to get something!'); break;
-      case 'bag': this.say(m, this.bagCount(b) ? 'I have ' + this.bagText(b) + '.' : 'My pockets are empty.'); break;
+      case 'mine': {
+        const res = cmd.res, want = cmd.n || (BOT_RARE.test(res.label) ? (res.nether ? 2 : 3) : 8), prod = this.product(res);
+        b.lead = lead; b.res = res; b.left = want; b.bring = !!cmd.bring; b.trip = null; b.block = null; b.scanned = false; b.skip = null;
+        // already carrying enough: just hand it over
+        if (cmd.bring && prod && this.count(b, prod) >= want) { b.giveItems = [{ key: DEFS[prod].key, n: want }]; b.mode = 'give'; ok('I already have ' + this.itemText(prod, want) + '! Here you go.'); break; }
+        if (res.nether && G.dim !== 'nether') { this.startNether(m, want, ok); break; }
+        if (!this.canMineAny(m, res)) { this.say(m, 'I need a better pickaxe for ' + res.label + '! Throw me ' + (res.nether ? 'a diamond or netherite pickaxe.' : 'an iron or diamond pickaxe.')); this.finish(m); break; }
+        b.mode = 'mine'; b.timer = 120;
+        if (cmd.trip || BOT_RARE.test(res.label)) {
+          // a real trip: off on its own, digging down and along until it finds them (call it to come back)
+          const L0 = lead.ent || G.player, a = L0 && L0.pos ? Math.atan2(m.pos.x - L0.pos.x, m.pos.z - L0.pos.z) : Math.random() * 6.28;
+          b.trip = { level: BOT_LEVEL[res.label] !== undefined ? BOT_LEVEL[res.label] : null, dir: Math.round(a / (Math.PI / 2)) * (Math.PI / 2), sx: m.pos.x, sz: m.pos.z, legT: 0, got: prod };
+          b.crumbs = [[m.pos.x, m.pos.y, m.pos.z]]; b.timer = 600;
+          ok(['Okay! I\'m going to find ' + want + ' ' + res.label + '. Call me if you need me!', 'On it! Off to find ' + res.label + '. Say "' + m.customName + ' come back" when you want me.', 'Adventure time! I\'ll go find ' + want + ' ' + res.label + '.'][Math.random() * 3 | 0]);
+        } else ok('Okay, I\'ll get ' + b.left + ' ' + res.label + '!');
+        break;
+      }
+      case 'give': {
+        b.lead = cmd.lead || lead;
+        if (cmd.items && cmd.items.length) {
+          const have = cmd.items.filter(it => this.groupIds(it.key).some(id => this.count(b, id) > 0));
+          if (!have.length) { keepJob(); this.say(m, 'I don\'t have ' + cmd.items.map(it => this.keyText(it.key, 0)).join(' or ') + '.' + (this.bagCount(b) ? ' I have ' + this.bagText(b) + '.' : '')); break; }
+          b.giveItems = have; b.mode = 'give'; ok('Here you go!'); break;
+        }
+        b.giveItems = null;
+        if (this.bagCount(b)) { b.mode = 'give'; ok('Here you go!'); } else { keepJob(); this.say(m, 'I don\'t have anything yet. Ask me to get something, or throw me things!'); }
+        break;
+      }
+      case 'bag': { const g = this.gear(m); this.say(m, (this.bagCount(b) ? 'I have ' + this.bagText(b) + '.' : 'My pockets are empty.') + ' I\'m using ' + this.itemText(g.pick, 1) + ' and ' + this.itemText(g.sword, 1) + '.'); break; }
+      case 'craft': {
+        b.lead = lead;
+        let n = cmd.n || 1;
+        if (cmd.all) { const inp = this.smeltInput(cmd.key, b); n = inp ? Math.max(1, this.count(b, inp)) : 1; }
+        const pl = this.craftPlan(m, cmd.key, n);
+        const name = this.keyText(cmd.key, n);
+        if (!pl.steps) {
+          const miss = Object.entries(pl.miss || {}).map(([k, c]) => this.keyText(k, c));
+          this.say(m, miss.length ? 'To make ' + name + ' I need ' + miss.join(' and ') + '. Throw them to me (press Q)!' : 'I don\'t know how to make that.');
+          this.finish(m); break;
+        }
+        b.mode = 'craft'; b.craft = { key: cmd.key, n, steps: pl.steps, i: 0, t: 0, placed: [], at: {}, give: !!cmd.give }; b.timer = 120;
+        const st = new Set(pl.steps.map(x => x.r.st).filter(Boolean));
+        ok(st.has('smithing') ? 'To the smithing table! Making ' + name + '.' : st.has('furnace') ? 'Okay, smelting ' + name + '!' : 'Okay, crafting ' + name + '!');
+        break;
+      }
+      case 'note': this.finish(m); break;
       case 'hunt': {
         b.mode = 'attack'; b.prey = { types: cmd.types, hunt: true }; b.lead = lead; b.target = null; b.hadTarget = false; b.loot = null; b.timer = 90; b.skipMobs = null; b.bestD = Infinity; b.lostT = 0;
         b.kills = 0; b.want = cmd.n || 3; b.huntLabel = cmd.label;
@@ -390,8 +499,11 @@ const Bots = {
       }
     }
   },
-  bagCount(b) { return Object.values(b.bag || {}).reduce((a, n) => a + n, 0); },
-  bagText(b) { return Object.entries(b.bag).map(([id, n]) => n + ' ' + (DEFS[id] ? DEFS[id].name.toLowerCase() : '?')).join(', '); },
+  bagCount(b) { return Object.values(b.bag || {}).reduce((a, n) => a + n, 0) + (b.special || []).reduce((a, x) => a + x.count, 0); },
+  bagText(b) {
+    const t = {}; for (const [id, n] of Object.entries(b.bag || {})) t[id] = (t[id] || 0) + n; for (const x of b.special || []) t[x.id] = (t[x.id] || 0) + x.count;
+    return Object.entries(t).map(([id, n]) => this.itemText(+id, n)).join(', ');
+  },
 
   /* what to build, block by block, in front of someone: [x, y, z, block, may replace natural ground] */
   plan(what, L) {
@@ -514,7 +626,7 @@ const Bots = {
     W.setBlock(x, y, z, 0);
     G.particles.blockBreak(x, y, z, id);
     G.sound.play('break', new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5), id);
-    if (keep) for (const [did, n] of getDrops(def, Math.random)) if (DEFS[did]) { m.bb.bag[did] = (m.bb.bag[did] || 0) + n; m.bb.left -= n; }
+    if (keep) for (const [did, n] of getDrops(def, Math.random)) if (DEFS[did]) { this.addItem(m, did, n); if (m.bb.res && m.bb.res.ids.has(id)) m.bb.left -= n; }
     // plants on top fall off too
     const above = W.getBlock(x, y + 1, z);
     if (above && DEFS[above].cross && !this.protectedAt(x, y + 1, z)) W.setBlock(x, y + 1, z, 0);
@@ -625,10 +737,11 @@ const Bots = {
     if (b.jumps > 0 && m.onGround) { b.jumps--; out.jump = true; }
     b.timer = (b.timer || 0) - dt;
     const L = this.leader(b);
-    // never get lost: far behind the player you follow, catch up in one jump (like a pet)
-    if (L && L.pos && (b.mode === 'follow' || b.mode === 'guard') && L.pos.distanceTo(m.pos) > 48 && (L.onGround || L.remote)) {
-      m.pos.set(L.pos.x + (Math.random() - 0.5) * 3, L.pos.y + 0.1, L.pos.z + (Math.random() - 0.5) * 3); m.vel.set(0, 0, 0);
-    }
+    if (!b.bag) b.bag = {};
+    // things thrown to it, things on the ground while working, and the way back from a trip
+    this.pickup(m, dt);
+    if (b.thankAt && Date.now() > b.thankAt) this.thank(m);
+    if (b.trip && !b.trip.done && b.mode === 'mine') this.crumb(m);
     // stuck behind a cliff or a wall on the way to the player it's with: hop over next to them
     if (L && L.pos && (b.mode === 'follow' || b.mode === 'guard' || b.mode === 'give')) {
       const d = Math.hypot(L.pos.x - m.pos.x, L.pos.z - m.pos.z) + Math.abs(L.pos.y - m.pos.y);
@@ -658,7 +771,7 @@ const Bots = {
       if (h) {
         if (Date.now() - (b.ouchAt || 0) > 20000) { b.ouchAt = Date.now(); this.say(m, ['Ouch! I need help!', 'Help! I\'m hurt!', 'Too many hits, backing off!'][Math.random() * 3 | 0]); }
         this.hold(m, null);
-        const ax = m.pos.x - h.pos.x, az = m.pos.z - h.pos.z, al = Math.hypot(ax, az) || 1, lx = L.pos.x - m.pos.x, lz = L.pos.z - m.pos.z, ll = Math.hypot(lx, lz) || 1;
+        const ax = m.pos.x - h.pos.x, az = m.pos.z - h.pos.z, al = Math.hypot(ax, az) || 1, far = b.trip || L.pos.distanceTo(m.pos) > 40, lx = far ? 0 : L.pos.x - m.pos.x, lz = far ? 0 : L.pos.z - m.pos.z, ll = Math.hypot(lx, lz) || 1;
         const x = ax / al + lx / ll, z = az / al + lz / ll, l = Math.hypot(x, z) || 1;
         m.yaw = Math.atan2(x, z);
         return { x: x / l, z: z / l, speed: 5.6 };
@@ -674,14 +787,20 @@ const Bots = {
       }
       if (h) {
         if (!b.fighting) { b.fighting = true; if (Math.random() < 0.4 && Date.now() - (this.shoutAt || 0) > 8000) { this.shoutAt = Date.now(); this.say(m, ['I got this!', 'Watch out, ' + (b.lead && b.lead.name || 'everyone') + '!', 'Back off, ' + h.T.name.toLowerCase() + '!', 'Leave my friends alone!'][Math.random() * 4 | 0]); } }
-        this.hold(m, ID.diamond_sword);
+        this.hold(m, this.gear(m).sword);
         const w = this.walkTo(m, h.pos.x, h.pos.y, h.pos.z, dt, 1.6);
-        this.strike(m, h, 6);
+        this.strike(m, h, this.swordDmg(m));
         return w;
       }
     }
     b.fighting = false;
     this.hold(m, this.toolFor(m));
+    // go and catch something thrown to it
+    if (b.seek && !b.seek.done && b.mode !== 'attack') {
+      const d = b.seek;
+      if (Math.hypot(d.pos.x - m.pos.x, d.pos.z - m.pos.z) < 1.2 && Math.abs(d.pos.y - m.pos.y) < 2) this.grab(m, d);
+      else return this.walkTo(m, d.pos.x, d.pos.y, d.pos.z, dt, 0.2);
+    }
     switch (b.mode) {
       case 'stay': return out;
       case 'dance': {
@@ -738,21 +857,32 @@ const Bots = {
         }
         if ((p.player && b.timer <= 0) || (p.hunt && b.timer <= 0)) { if (p.player) this.say(m, 'Okay, that\'s enough fighting!'); if (p.hunt && this.bagCount(b)) { b.mode = 'give'; return out; } this.finish(m); return out; }
         const w = this.walkTo(m, t.pos.x, t.pos.y, t.pos.z, dt, 1.4);
-        if (this.canHit(m, t)) { this.strike(m, t, p.player ? 3 : 5); m.yaw = Math.atan2(t.pos.x - m.pos.x, t.pos.z - m.pos.z); }
+        if (this.canHit(m, t)) { this.strike(m, t, p.player ? 3 : this.swordDmg(m)); m.yaw = Math.atan2(t.pos.x - m.pos.x, t.pos.z - m.pos.z); }
         // can't reach it (up a hill, across water): pick another one after a while
         const dd = t.pos.distanceTo(m.pos);
         if (dd < (b.bestD || Infinity) - 0.3) { b.bestD = dd; b.lostT = 0; } else if ((b.lostT = (b.lostT || 0) + dt) > 6 && !p.player && !p.mob) { (b.skipMobs = b.skipMobs || new Set()).add(t); b.target = null; b.bestD = Infinity; b.lostT = 0; }
         return w;
       }
       case 'mine': {
+        if ((b.left <= 0 || b.timer <= 0) && b.trip) { this.tripDone(m); return out; }
         if (b.left <= 0 || b.timer <= 0) {
           if (b.left > 0 && !this.bagCount(b)) { this.say(m, 'I couldn\'t get any ' + b.res.label + ', sorry!'); this.finish(m); return out; }
           if (b.queue && b.queue.length) { this.say(m, 'Got the ' + b.res.label + '!'); this.finish(m); return out; }
           this.say(m, b.left <= 0 ? 'Got the ' + b.res.label + '! Bringing them to you.' : 'That\'s all I could find. Bringing it to you.');
           b.mode = 'give'; return out;
         }
-        if (!b.block || G.world.getBlock(b.block.x, b.block.y, b.block.z) === 0 || !b.res.ids.has(G.world.getBlock(b.block.x, b.block.y, b.block.z))) {
-          b.block = this.findBlock(m, b.res.ids); b.mineT = 0; b.stuckT = 0; b.bestD = Infinity;
+        if (b.block && (G.world.getBlock(b.block.x, b.block.y, b.block.z) === 0 || !b.res.ids.has(G.world.getBlock(b.block.x, b.block.y, b.block.z)))) b.block = null;
+        if (!b.block) {
+          b.scanT = (b.scanT || 0) - dt;
+          if (!b.trip || !b.scanned || b.scanT <= 0) {
+            b.block = b.trip && b.scanned ? this.findNear(m, b.res.ids, b.trip.level === null ? 10 : 5) : this.findBlock(m, b.res.ids);
+            b.scanned = true; b.scanT = b.trip && b.trip.level === null ? 2 : 0.8; b.mineT = 0; b.stuckT = 0; b.bestD = Infinity; b.lostT = 0;
+            if (b.block && !this.canMine(m, G.world.getBlock(b.block.x, b.block.y, b.block.z))) {
+              (b.skip = b.skip || new Set()).add(b.block.x + ',' + b.block.y + ',' + b.block.z); b.block = null;
+              if (!b.toldTier) { b.toldTier = true; this.say(m, 'I need a better pickaxe for that! Throw me one?'); }
+            }
+          }
+          if (!b.block && b.trip) return this.seek(m, dt);
           if (!b.block) {
             if (this.bagCount(b)) { this.say(m, 'No more ' + b.res.label + ' around here. Bringing what I got!'); b.mode = 'give'; }
             else { this.say(m, 'I can\'t find any ' + b.res.label + ' near here. Let\'s look somewhere else!'); this.finish(m); }
@@ -763,10 +893,9 @@ const Bots = {
         const reach = Math.hypot(cx - m.pos.x, cy - (m.pos.y + 1.5), cz - m.pos.z);
         if (reach < 4.6) {
           m.yaw = Math.atan2(cx - m.pos.x, cz - m.pos.z);
-          const hard = DEFS[G.world.getBlock(t.x, t.y, t.z)].hardness || 0.5;
           b.mineT = (b.mineT || 0) + dt;
           if (Math.random() < dt * 6) { m.swingT = 0.3; G.particles.burst(cx, cy, cz, [0x888888, 0x666666], 2, 1, 0.08); }
-          if (b.mineT > Math.min(2.5, 0.35 + hard * 0.3)) { this.breakFor(m, t.x, t.y, t.z, true); b.block = null; }
+          if (b.mineT > this.mineTime(m, G.world.getBlock(t.x, t.y, t.z))) { this.breakFor(m, t.x, t.y, t.z, true); b.block = null; }
           return out;
         }
         // getting closer? if not for a while, dig a way there
@@ -787,12 +916,93 @@ const Bots = {
         const Lg = L || G.player, d = Lg.pos.distanceTo(m.pos);
         if (d > 2.6) return this.walkTo(m, Lg.pos.x, Lg.pos.y, Lg.pos.z, dt, 1.5);
         m.yaw = Math.atan2(Lg.pos.x - m.pos.x, Lg.pos.z - m.pos.z);
-        for (const [id, n] of Object.entries(b.bag)) {
-          let left = n;
-          while (left > 0) { const k = Math.min(64, left); left -= k; G.spawnDrop(+id, k, (m.pos.x + Lg.pos.x) / 2, Lg.pos.y + 0.8, (m.pos.z + Lg.pos.z) / 2, new THREE.Vector3(0, 1, 0)); }
+        const list = [];
+        if (b.giveItems && b.giveItems.length) {
+          for (const it of b.giveItems) { let left = it.n || 99999; for (const id of this.groupIds(it.key)) { if (left <= 0) break; for (const q of this.take(b, id, left)) { list.push(q); left -= q.count; } } }
+        } else {
+          for (const id of Object.keys(b.bag).map(Number)) list.push(...this.take(b, id, b.bag[id]));
+          for (const sp of (b.special || []).slice()) list.push(...this.take(b, sp.id, sp.count));
         }
-        b.bag = {}; m.swingT = 0.3; this.finish(m);
+        for (const q of list) { let left = q.count; while (left > 0) { const k = q.ex ? left : Math.min(64, left); left -= k; const dd = G.spawnDrop(q.id, k, (m.pos.x + Lg.pos.x) / 2, Lg.pos.y + 0.8, (m.pos.z + Lg.pos.z) / 2, new THREE.Vector3(0, 1, 0), q.ex); if (dd) dd.noBot = true; } }
+        b.giveItems = null; m.swingT = 0.3; this.finish(m);
         return out;
+      }
+      case 'craft': {
+        const C = b.craft;
+        if (!C) { this.finish(m); return out; }
+        if (C.i >= C.steps.length) { this.craftEnd(m, true); return out; }
+        if (b.timer <= 0) { this.say(m, 'Hmm, I can\'t get to the table.'); this.craftEnd(m, false); return out; }
+        const x = C.steps[C.i], st = x.r.st && BOT_STATION[x.r.st] ? x.r.st : null;
+        if (st) {
+          const sid = ID[BOT_STATION[st]];
+          let p = C.at[st];
+          if (!p || G.world.getBlock(p.x, p.y, p.z) !== sid) {
+            p = this.findStation(m, st) || (this.count(b, sid) > 0 ? this.placeStation(m, st) : null);
+            if (!p) { this.say(m, 'I need ' + this.itemText(sid, 1) + ' for that!'); this.craftEnd(m, false); return out; }
+            C.at[st] = p; b.bestD = Infinity; b.lostT = 0;
+          }
+          const d = Math.hypot(p.x + 0.5 - m.pos.x, p.z + 0.5 - m.pos.z);
+          if (d > 2.6 || Math.abs(p.y - m.pos.y) > 2.5) {
+            if (d < (b.bestD || Infinity) - 0.3) { b.bestD = d; b.lostT = 0; } else if ((b.lostT = (b.lostT || 0) + dt) > 6) { b.lostT = 0; b.bestD = Infinity; this.hopNear(m, p.x + 0.5, p.z + 0.5, p.y); }
+            return this.walkTo(m, p.x + 0.5, p.y, p.z + 0.5, dt, 1.6);
+          }
+          m.yaw = Math.atan2(p.x + 0.5 - m.pos.x, p.z + 0.5 - m.pos.z);
+          if (st === 'furnace' && Math.random() < dt * 5) G.particles.burst(p.x + 0.5, p.y + 0.9, p.z + 0.5, [0xff8a1a, 0xffd04a, 0x555555], 2, 0.6, 0.08, -1);
+        }
+        C.t += dt;
+        if (Math.random() < dt * 4) m.swingT = 0.3;
+        const dur = st === 'furnace' ? Math.min(8, 1.2 * x.times) : st === 'smithing' ? 1.6 : Math.min(2, 0.6 + 0.15 * x.times);
+        if (C.t < dur) return out;
+        C.t = 0;
+        if (!this.doStep(m, x)) {
+          // something went missing (given away?): plan again with what it has now
+          const pl = this.craftPlan(m, C.key, C.n);
+          if (pl.steps) { C.steps = pl.steps; C.i = 0; return out; }
+          const miss = Object.entries(pl.miss || {}).map(([k, c]) => this.keyText(k, c));
+          this.say(m, 'Oh no, I\'m missing ' + (miss.join(' and ') || 'something') + '!'); this.craftEnd(m, false); return out;
+        }
+        C.i++;
+        return out;
+      }
+      case 'portal': {
+        const p = b.portal, W = G.world;
+        if (!p || W.getBlock(p.x, p.y, p.z) !== ID.nether_portal) { this.say(m, 'The portal is gone!'); b.trip = null; this.finish(m); return out; }
+        const d = Math.hypot(p.x + 0.5 - m.pos.x, p.z + 0.5 - m.pos.z), inside = W.getBlock(Math.floor(m.pos.x), Math.floor(m.pos.y + 0.2), Math.floor(m.pos.z)) === ID.nether_portal;
+        if ((d < 0.75 || inside) && Math.abs(p.y - m.pos.y) < 1.6) {
+          G.particles.burst(m.pos.x, m.pos.y + 1, m.pos.z, [0xaa44ff, 0x6a1ad8, 0xd8a0ff], 24, 2); G.sound.play('teleport', m.pos);
+          this.say(m, ['Going in! See you soon!', 'Into the Nether! Bye!', 'Here I go!'][Math.random() * 3 | 0]);
+          this.goAway(m, { dim: 'nether', x: p.x / 8, y: 15, z: p.z / 8, portal: { dim: G.dim, x: p.x, y: p.y, z: p.z } });
+          return out;
+        }
+        if (b.timer <= 0) { this.say(m, 'I can\'t get to the portal!'); b.trip = null; this.finish(m); return out; }
+        if (d < (b.bestD || Infinity) - 0.4) { b.bestD = d; b.lostT = 0; } else if ((b.lostT = (b.lostT || 0) + dt) > 6) { b.lostT = 0; b.bestD = Infinity; this.hopNear(m, p.x + 0.5 + (Math.random() - 0.5) * 3, p.z + 0.5 + (Math.random() - 0.5) * 3, p.y); }
+        return this.walkTo(m, p.x + 0.5, p.y, p.z + 0.5, dt, 0.05);
+      }
+      case 'return': {
+        const path = b.path || [];
+        if (!path.length || (L && L.pos && Math.hypot(L.pos.x - m.pos.x, L.pos.z - m.pos.z) < 7 && Math.abs(L.pos.y - m.pos.y) < 3)) {
+          b.path = null;
+          if (b.giveItems || b.wantGive) { b.wantGive = false; b.mode = 'give'; } else this.finish(m);
+          return out;
+        }
+        const dist = c => Math.hypot(c[0] - m.pos.x, c[1] - m.pos.y, c[2] - m.pos.z);
+        while (path.length > 1 && dist(path[1]) < dist(path[0])) path.shift();
+        const c = path[0], d = Math.hypot(c[0] - m.pos.x, c[2] - m.pos.z);
+        if (d < 0.8 && Math.abs(c[1] - m.pos.y) < 1.3) { path.shift(); b.bestD = Infinity; b.lostT = 0; return out; }
+        const dd = d + Math.abs(c[1] - m.pos.y);
+        if (dd < (b.bestD || Infinity) - 0.3) { b.bestD = dd; b.lostT = 0; }
+        else if ((b.lostT = (b.lostT || 0) + dt) > 2.5) {
+          // something's in the way (gravel fell in?): dig through
+          b.digT = (b.digT || 0) - dt;
+          if (b.digT <= 0) { b.digT = 0.45; this.dig(m, { x: Math.floor(c[0]), y: Math.floor(c[1]), z: Math.floor(c[2]) }); }
+          if (b.lostT > 10) { path.shift(); b.lostT = 0; b.bestD = Infinity; }
+          const ux = (c[0] - m.pos.x) / (d || 1), uz = (c[2] - m.pos.z) / (d || 1);
+          m.yaw = Math.atan2(ux, uz);
+          return { x: ux, z: uz, speed: 2.5, jump: c[1] > m.pos.y + 0.5 };
+        }
+        const ux = (c[0] - m.pos.x) / (d || 1), uz = (c[2] - m.pos.z) / (d || 1);
+        m.yaw = Math.atan2(ux, uz);
+        return { x: ux, z: uz, speed: m.pos.y < (L && L.pos ? L.pos.y : m.pos.y) - 3 ? 3.6 : 4.3, jump: c[1] > m.pos.y + 0.6 && d < 1.6 };
       }
       case 'build': {
         const pl = b.plan;
@@ -862,12 +1072,612 @@ const Bots = {
       }
     }
   },
+  /* ---------- what a bot carries: its bag (plain items) and special things (enchanted or named) ---------- */
+  addItem(m, id, n, ex) {
+    const b = m.bb; if (!DEFS[id] || !(n > 0)) return;
+    if (ex && (ex.e || ex.n || ex.c)) (b.special = b.special || []).push({ id, count: n, e: ex.e, n: ex.n, c: ex.c });
+    else b.bag[id] = (b.bag[id] || 0) + n;
+    b.gear = null; this.dirty = true;
+  },
+  count(b, id) { let n = (b.bag && b.bag[id]) || 0; for (const s of b.special || []) if (s.id === id) n += s.count; return n; },
+  /* takes up to n of something: [{ id, count, ex }] */
+  take(b, id, n) {
+    const out = [], k = Math.min(n, b.bag[id] || 0);
+    if (k > 0) { b.bag[id] -= k; if (!b.bag[id]) delete b.bag[id]; out.push({ id, count: k }); n -= k; }
+    if (n > 0 && b.special) for (let i = 0; i < b.special.length && n > 0; i++) {
+      const s = b.special[i]; if (s.id !== id) continue;
+      const t = Math.min(n, s.count); s.count -= t; n -= t; out.push({ id, count: t, ex: { e: s.e, n: s.n, c: s.c } });
+      if (!s.count) b.special.splice(i--, 1);
+    }
+    b.gear = null; this.dirty = true;
+    return out;
+  },
+  groupIds(key) { return (key && key[0] === '#' ? GROUPS[key] || [] : [key]).map(k => ID[k]).filter(x => x !== undefined); },
+  itemText(id, n) { const nm = DEFS[id] ? DEFS[id].name.toLowerCase() : 'something'; return n === 1 ? (/^[aeiou]/.test(nm) ? 'an ' : 'a ') + nm : n + ' ' + nm; },
+  keyText(key, n) {
+    if (key[0] === '#') return (n ? n + ' ' : 'any ') + ({ '#planks': 'planks', '#log': 'logs', '#cobble': 'cobblestone', '#wool': 'wool' }[key] || key.slice(1));
+    if (n) return this.itemText(ID[key], n);
+    const nm = DEFS[ID[key]] ? DEFS[ID[key]].name.toLowerCase() : key;
+    return DEFS[ID[key]] && DEFS[ID[key]].stack === 1 ? (/^[aeiou]/.test(nm) ? 'an ' : 'a ') + nm : 'any ' + (/(s|sh|ch|x)$/.test(nm) || /debris|wool|glass|iron|gold|redstone|lapis|coal|dirt|sand|gravel|clay|snow|stone|wood|bread|beef|pork|mutton|netherrack/.test(nm) ? nm : nm + 's');
+  },
+  /* the names of things in what was said: [{ key, n }] ("2 sticks and a diamond pickaxe") */
+  itemIndex() {
+    if (this.idx) return this.idx;
+    const a = [], seen = new Set(), add = (p, key) => { p = p.trim(); if (p && !seen.has(p)) { seen.add(p); a.push([p, key]); } };
+    for (const d of DEFS) {
+      if (!d || !d.name || d.hide || /^(air|light)$/.test(d.key)) continue;
+      const n = d.name.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(), k = d.key.replace(/_/g, ' ');
+      for (const p of [n, k]) { add(p, d.key); add(p + 's', d.key); if (/ pickaxe$/.test(p)) { add(p.replace(/ pickaxe$/, ' pick'), d.key); add(p.replace(/ pickaxe$/, ' picks'), d.key); } }
+    }
+    for (const [p, key] of [['netherite', 'netherite_ingot'], ['netherites', 'netherite_ingot'], ['iron', 'iron_ingot'], ['gold', 'gold_ingot'], ['diamonds', 'diamond'], ['wood', '#log'], ['logs', '#log'], ['log', '#log'],
+      ['planks', '#planks'], ['plank', '#planks'], ['wooden planks', '#planks'], ['wood planks', '#planks'], ['cobble', 'cobblestone'], ['debris', 'ancient_debris'], ['scrap', 'netherite_scrap'], ['scraps', 'netherite_scrap'], ['emeralds', 'emerald'], ['coals', 'coal']]) add(p, key);
+    a.sort((x, y) => y[0].length - x[0].length);
+    return (this.idx = a);
+  },
+  findItems(low) {
+    let s = low; const out = [];
+    const W = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twenty: 20, the: 0, some: 0, all: 0, my: 0, your: 0 };
+    for (const [p, key] of this.itemIndex()) {
+      let i = s.indexOf(' ' + p + ' ');
+      while (i >= 0) {
+        const before = s.slice(0, i + 1).match(/ (\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twenty|the|some|all|my|your) $/);
+        const n = before ? (/^\d/.test(before[1]) ? Math.min(64 * 9, +before[1]) : W[before[1]]) : 0;
+        out.push({ key, n, at: i });
+        s = s.slice(0, i + 1) + '#'.repeat(p.length) + s.slice(i + 1 + p.length);
+        i = s.indexOf(' ' + p + ' ');
+      }
+    }
+    return out.sort((x, y) => x.at - y.at).map(({ key, n }) => ({ key, n }));
+  },
+  /* what is wanted from "craft a ...", "turn my diamond pickaxe into a netherite one", "smelt the debris" */
+  craftTarget(low) {
+    let items = this.findItems(low);
+    const smelt = / (smelt|cook) /.test(low);
+    if (smelt) {
+      const inp = items.find(it => it.key[0] !== '#' && SMELT[ID[it.key]]);
+      if (inp) return { key: DEFS[SMELT[ID[inp.key]][0]].key, n: inp.n, all: !inp.n };
+    }
+    const into = low.indexOf(' into ');
+    if (into >= 0) { const after = this.findItems(low.slice(into)); if (after.length) items = after; }
+    const cands = items.filter(it => it.key[0] !== '#' && this.recipesFor(it.key).length);
+    let c = cands.filter(it => !['crafting_table', 'furnace', 'smithing_table'].includes(it.key));
+    if (!c.length) c = cands;
+    return c.length ? { key: c[0].key, n: c[0].n || 0 } : null;
+  },
+  smeltInput(key, b) { for (const r of RECIPES) if (r[0] === key && r[3] === 'furnace') for (const k in r[2]) for (const id of this.groupIds(k)) if (this.count(b, id)) return id; return null; },
+  /* the ways to make something: recipes, plus the smithing table (diamond gear + a netherite ingot) */
+  recipesFor(key) {
+    const out = [];
+    for (const r of RECIPES) if (r[0] === key) out.push({ out: key, n: r[1], ins: r[2], st: r[3] || null });
+    const sm = /^netherite_(pickaxe|sword|axe|shovel|hoe|helmet|chestplate|leggings|boots)$/.exec(key);
+    if (sm && ID['diamond_' + sm[1]] !== undefined) out.unshift({ out: key, n: 1, ins: { ['diamond_' + sm[1]]: 1, netherite_ingot: 1 }, st: 'smithing' });
+    return out;
+  },
+  vbag(b) { const v = new Map(); for (const [id, n] of Object.entries(b.bag)) v.set(+id, n); for (const s of b.special || []) v.set(s.id, (v.get(s.id) || 0) + s.count); return v; },
+  /* makes sure v (a pretend bag) has n of key, crafting what's missing; takes them out of v */
+  need(v, key, n, stack, steps, miss) {
+    const ids = this.groupIds(key);
+    let have = ids.reduce((a, id) => a + (v.get(id) || 0), 0);
+    const takeAll = k => { for (const id of ids) { const t = Math.min(k, v.get(id) || 0); if (t) { v.set(id, v.get(id) - t); k -= t; } } };
+    if (have >= n) { takeAll(n); return true; }
+    const short = n - have;
+    const keys = key[0] === '#' ? GROUPS[key] || [] : [key];
+    if (stack.size < 4) for (const k of keys) for (const r of this.recipesFor(k)) {
+      if (stack.has(k)) continue;
+      const times = Math.ceil(short / r.n), v2 = new Map(v), s2 = [];
+      for (const id of ids) v2.set(id, 0); // what it has of this goes in too
+      stack.add(k);
+      let ok = true;
+      for (const [ik, ic] of Object.entries(r.ins)) if (!this.need(v2, ik, ic * times, stack, s2, null)) { ok = false; break; }
+      stack.delete(k);
+      if (ok) {
+        v.clear(); for (const [a, c] of v2) v.set(a, c);
+        steps.push(...s2, { r, times });
+        const extra = times * r.n - short; if (extra > 0) v.set(ID[k], (v.get(ID[k]) || 0) + extra);
+        return true;
+      }
+    }
+    if (miss) {
+      // say what's missing for the first way of making it (just the things that go straight in)
+      const r = keys.map(k => this.recipesFor(k)[0]).find(Boolean);
+      if (!r || stack.size) miss[key] = (miss[key] || 0) + short;
+      else { const times = Math.ceil(short / r.n); takeAll(have); for (const [ik, ic] of Object.entries(r.ins)) { const hv = this.groupIds(ik).reduce((a, id) => a + (v.get(id) || 0), 0); if (hv < ic * times) miss[ik] = (miss[ik] || 0) + ic * times - hv; } }
+    }
+    return false;
+  },
+  craftPlan(m, key, n) {
+    const b = m.bb, v = this.vbag(b), steps = [], fresh = () => { const x = this.vbag(b); x.delete(ID[key]); return x; };
+    v.delete(ID[key]);
+    if (!this.need(v, key, n, new Set(), steps, null)) { const miss = {}; this.need(fresh(), key, n, new Set(), [], miss); return { miss }; }
+    // tables and furnaces: one nearby, one in the bag, or make one first
+    for (let round = 0; round < 3; round++) {
+      let added = false;
+      for (const st of new Set(steps.map(x => x.r.st).filter(x => BOT_STATION[x]))) {
+        const sid = ID[BOT_STATION[st]];
+        if ((v.get(sid) || 0) > 0 || this.findStation(m, st)) continue;
+        const s2 = [];
+        if (!this.need(v, BOT_STATION[st], 1, new Set(), s2, null)) return { miss: { [BOT_STATION[st]]: 1 } };
+        v.set(sid, (v.get(sid) || 0) + 1);
+        steps.unshift(...s2); added = true;
+      }
+      if (!added) break;
+    }
+    // fuel for the furnace
+    const smelts = steps.filter(x => x.r.st === 'furnace').reduce((a, x) => a + x.times, 0);
+    if (smelts) {
+      let left = smelts;
+      for (const [id, c] of v) { const f = FUEL[id]; if (!f || left <= 0 || !c) continue; const per = f / SMELT_TIME, use = Math.min(c, Math.ceil(left / per)); v.set(id, c - use); left -= use * per; }
+      if (left > 0) return { miss: { coal: Math.ceil(left / 5) } };
+    }
+    return { steps };
+  },
+  /* a crafting table, furnace or smithing table near the bot */
+  findStation(m, st) {
+    const W = G.world, id = ID[BOT_STATION[st]], bx = Math.floor(m.pos.x), by = Math.floor(m.pos.y), bz = Math.floor(m.pos.z);
+    let best = null, bd = Infinity;
+    for (let dy = -4; dy <= 4; dy++) for (let dz = -20; dz <= 20; dz++) for (let dx = -20; dx <= 20; dx++) {
+      if (W.getBlock(bx + dx, by + dy, bz + dz) !== id) continue;
+      const d = Math.hypot(dx, dz) + Math.abs(dy) * 2; if (d < bd) { bd = d; best = { x: bx + dx, y: by + dy, z: bz + dz }; }
+    }
+    return best;
+  },
+  /* a spot next to the bot to put a block down */
+  freeSpot(m, minR) {
+    const W = G.world, fy = Math.floor(m.pos.y + 0.05);
+    for (let r = minR || 1; r <= 3; r++) for (let k = 0; k < 8; k++) {
+      const x = Math.floor(m.pos.x + Math.cos(k / 8 * 6.283 + m.yaw) * r), z = Math.floor(m.pos.z + Math.sin(k / 8 * 6.283 + m.yaw) * r);
+      if (x === Math.floor(m.pos.x) && z === Math.floor(m.pos.z)) continue;
+      for (const y of [fy, fy + 1, fy - 1]) {
+        const here = DEFS[W.getBlock(x, y, z)], below = DEFS[W.getBlock(x, y - 1, z)];
+        if (!(here && (!here.id || here.cross || here.replaceable) && !here.liquid) || !(below && below.solid) || this.protectedAt(x, y, z)) continue;
+        if ([G.player, ...Net.proxies(), ...G.mobs].some(o => o && o.pos && !o.dead && Math.abs(o.pos.x - x - 0.5) < 0.9 && Math.abs(o.pos.z - z - 0.5) < 0.9 && Math.abs(o.pos.y - y) < 1.9)) continue;
+        return { x, y, z };
+      }
+    }
+    return null;
+  },
+  placeStation(m, st) {
+    const p = this.freeSpot(m), sid = ID[BOT_STATION[st]];
+    if (!p || !this.take(m.bb, sid, 1).length) return null;
+    G.world.setBlock(p.x, p.y, p.z, sid);
+    G.sound.play('place', new THREE.Vector3(p.x + 0.5, p.y + 0.5, p.z + 0.5), sid); m.swingT = 0.3;
+    m.bb.craft.placed.push([p.x, p.y, p.z, sid]);
+    return p;
+  },
+  /* one crafting step with the real bag: false if something is missing */
+  doStep(m, x) {
+    const b = m.bb, r = x.r, t = x.times;
+    for (const [k, c] of Object.entries(r.ins)) if (this.groupIds(k).reduce((a, id) => a + this.count(b, id), 0) < c * t) return false;
+    if (r.st === 'smithing') {
+      // diamond gear turns into netherite (its enchantments and name stay)
+      for (let i = 0; i < t; i++) {
+        const dk = Object.keys(r.ins).find(k => k !== 'netherite_ingot'), did = ID[dk];
+        this.take(b, ID.netherite_ingot, 1);
+        const sp = (b.special || []).find(s => s.id === did);
+        if (sp) sp.id = ID[r.out]; else { this.take(b, did, 1); this.addItem(m, ID[r.out], 1); }
+      }
+      b.gear = null; G.sound.play('levelup', m.pos);
+      return true;
+    }
+    for (const [k, c] of Object.entries(r.ins)) { let left = c * t; for (const id of this.groupIds(k)) { if (left <= 0) break; left -= this.take(b, id, left).reduce((a, q) => a + q.count, 0); } }
+    if (r.st === 'furnace') { let left = t; for (const id of Object.keys(b.bag).map(Number)) { const f = FUEL[id]; if (!f || left <= 0) continue; const per = f / SMELT_TIME, use = Math.min(b.bag[id], Math.ceil(left / per)); this.take(b, id, use); left -= use * per; } }
+    this.addItem(m, ID[r.out], r.n * t);
+    G.sound.play('craft', m.pos);
+    return true;
+  },
+  /* done crafting: take back the tables it put down, and say what it made */
+  craftEnd(m, made) {
+    const b = m.bb, C = b.craft;
+    if (C) for (const [x, y, z, id] of C.placed) if (G.world.getBlock(x, y, z) === id) { G.world.setBlock(x, y, z, 0); G.particles.blockBreak(x, y, z, id); this.addItem(m, id, 1); }
+    b.craft = null;
+    if (!made) { this.finish(m); return; }
+    const id = ID[C.key], d = DEFS[id], what = this.itemText(id, C.n * (this.recipesFor(C.key)[0] || { n: 1 }).n);
+    if (C.give) { this.say(m, 'I made ' + what + '! Here, it\'s for you.'); b.giveItems = [{ key: C.key, n: Math.max(1, this.count(b, id)) }]; b.mode = 'give'; return; }
+    const gear = this.gear(m), using = [gear.pick, gear.axe, gear.shovel, gear.sword, ...gear.armor].includes(id);
+    this.say(m, 'I made ' + what + '!' + (using ? ' I\'ll use it. Say "give me the ' + d.name.toLowerCase() + '" if you want it.' : ' Say "give me the ' + d.name.toLowerCase() + '" if you want it.'));
+    this.finish(m);
+  },
+
+  /* ---------- tools and armor: the best it has (iron ones when it has none) ---------- */
+  gear(m) {
+    const b = m.bb;
+    if (b.gear && b.gear.parts === m.parts) return b.gear;
+    const g = { pick: ID.iron_pickaxe, axe: ID.iron_axe, shovel: ID.iron_shovel, sword: ID.iron_sword, armor: [0, 0, 0, 0], parts: m.parts };
+    const score = id => { const d = DEFS[id]; return d.tool ? d.tool.tier * 100 + d.tool.speed : 0; };
+    const own = new Set(Object.keys(b.bag).map(Number).concat((b.special || []).map(s => s.id)));
+    for (const id of own) {
+      const d = DEFS[id]; if (!d) continue;
+      if (d.tool) { const k = d.tool.type; if ((k === 'pick' || k === 'axe' || k === 'shovel') && score(id) > score(g[k])) g[k] = id; }
+      if (/_sword$/.test(d.key) && (d.damage || 0) > (DEFS[g.sword].damage || 0)) g.sword = id;
+      if (d.armor) { const s = d.armor.slot, cur = g.armor[s]; if (!cur || d.armor.points > DEFS[cur].armor.points) g.armor[s] = id; }
+    }
+    m.botArmor = g.armor.reduce((a, id) => a + (id ? DEFS[id].armor.points : 0), 0);
+    if (typeof dressModel === 'function' && m.parts) {
+      if (!m.armorView || m.armorView.parts !== m.parts) m.armorView = { parts: m.parts, group: m.mesh };
+      try { dressModel(m.armorView, g.armor, 0); } catch (e) { /* no armor pictures */ }
+    }
+    return (b.gear = g);
+  },
+  swordDmg(m) { return Math.max(5, DEFS[this.gear(m).sword].damage || 5); },
+  toolForBlock(m, id) { const d = DEFS[id], g = this.gear(m); return d.tool === 'pick' ? g.pick : d.tool === 'axe' ? g.axe : d.tool === 'shovel' ? g.shovel : g.pick; },
+  mineTime(m, id) {
+    const d = DEFS[id], t = this.toolForBlock(m, id), td = DEFS[t] && DEFS[t].tool, sp = td && (td.type === d.tool || !d.tool) ? td.speed : 1.5;
+    return Math.max(0.2, Math.min(4, (d.hardness || 0.5) * 1.5 / sp));
+  },
+  canMine(m, id) { const d = DEFS[id]; return !d.tier || d.tool !== 'pick' || DEFS[this.gear(m).pick].tool.tier >= d.tier; },
+  canMineAny(m, res) { for (const id of res.ids) if (this.canMine(m, id)) return true; return false; },
+  /* what a resource gives (diamond ore gives diamonds, ancient debris becomes netherite) */
+  product(res) {
+    if (res.label === 'netherite scrap') return ID.netherite_scrap;
+    if (res.label === 'netherite') return ID.netherite_ingot;
+    const id = [...res.ids][0], d = DEFS[id];
+    try { const dr = getDrops(d, () => 0.5); return dr.length ? dr[0][0] : id; } catch (e) { return id; }
+  },
+
+  /* ---------- catching things thrown to it, and picking things up ---------- */
+  pickup(m, dt) {
+    const b = m.bb;
+    b.pickT = (b.pickT || 0) - dt;
+    if (b.pickT > 0) return;
+    b.pickT = 0.15;
+    const working = !['follow', 'guard', 'stay', 'dance', 'give'].includes(b.mode);
+    let seek = null, sd = b.mode === 'stay' ? 3 : 7;
+    for (const d of G.drops) {
+      if (d.done || d.owner || d.noBot || d.age < 0.35 || !(d.count > 0)) continue;
+      // thrown to someone else (the bot the player looked at)
+      const fb = d.forBot, mineToCatch = fb === m;
+      if (fb && !mineToCatch && !fb.dead && !fb.removed && fb.pos.distanceTo(d.pos) < 10) continue;
+      const h = Math.hypot(d.pos.x - m.pos.x, d.pos.z - m.pos.z), dy = d.pos.y - m.pos.y;
+      if (dy > 2.5 || dy < -1.5) continue;
+      if (h < 1.4 && (d.thrown || working)) { this.grab(m, d); continue; }
+      if (!d.thrown || h >= (mineToCatch ? 10 : sd) || d.age > 60 || b.mode === 'attack' || b.fighting) continue;
+      // the bot nearest to it goes and gets it
+      if (!mineToCatch && this.mine().some(o => o !== m && !o.dead && o.bb && o.bb.mode !== 'attack' && Math.hypot(d.pos.x - o.pos.x, d.pos.z - o.pos.z) < h - 0.05)) continue;
+      sd = h; seek = d;
+    }
+    b.seek = seek;
+    if (seek) seek.botWant = true;
+  },
+  /* the bot the player is looking at (to throw it something) */
+  aimedAt(P) {
+    if (!P || !P.lookDir) return null;
+    const dir = P.lookDir(), o = P.eyePos ? P.eyePos() : P.pos;
+    let best = null, bs = 0.4;
+    for (const m of this.mine()) {
+      if (m.dead) continue;
+      const dx = m.pos.x - o.x, dy = m.pos.y + 1 - o.y, dz = m.pos.z - o.z, l = Math.hypot(dx, dy, dz);
+      if (l > 12 || l < 0.3) continue;
+      const a = Math.acos(Math.max(-1, Math.min(1, (dx * dir.x + dy * dir.y + dz * dir.z) / l))) - 0.4 / l; // a little wider close by
+      if (a < bs) { bs = a; best = m; }
+    }
+    return best;
+  },
+  grab(m, d) {
+    const b = m.bb;
+    this.addItem(m, d.id, d.count, d.e || d.n || d.c ? { e: d.e, n: d.n, c: d.c } : null);
+    Net.dropPicked(d.did); d.finish(); G.sound.play('pickup', m.pos); m.swingT = 0.2;
+    if (b.seek === d) b.seek = null;
+    if (d.thrown) { b.gotAt = Date.now(); (b.got = b.got || {})[d.id] = (b.got[d.id] || 0) + d.count; b.thankAt = Date.now() + 1300; }
+  },
+  thank(m) {
+    const b = m.bb, got = b.got; b.got = null; b.thankAt = 0;
+    if (!got) return;
+    const g = this.gear(m), list = Object.entries(got).map(([id, n]) => this.itemText(+id, n));
+    const use = Object.keys(got).map(Number).find(id => [g.pick, g.axe, g.shovel, g.sword, ...g.armor].includes(id));
+    const line = (Math.random() < 0.5 ? 'Thanks! I got ' : 'Got it! ') + list.join(', ') + '.';
+    this.say(m, use ? line + ' Ooh, ' + this.itemText(use, 1) + '! I\'ll use ' + (DEFS[use].armor ? 'it, I\'m wearing it now.' : 'it.') : line);
+  },
+
+  /* ---------- trips: digging down and along a tunnel, or walking around, until it finds them ---------- */
+  safeToDig(x, y, z) {
+    const W = G.world;
+    for (const [ox, oy, oz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) { const id = W.getBlock(x + ox, y + oy, z + oz); if (id === ID.lava || (DEFS[id] && DEFS[id].liquid && oy === 1)) return false; }
+    return !this.protectedAt(x, y, z);
+  },
+  crumb(m) {
+    const b = m.bb; if (!b.crumbs) return;
+    const c = b.crumbs[b.crumbs.length - 1];
+    if (!c || Math.hypot(m.pos.x - c[0], m.pos.y - c[1], m.pos.z - c[2]) > 2) { b.crumbs.push([Math.round(m.pos.x * 10) / 10, Math.round(m.pos.y * 10) / 10, Math.round(m.pos.z * 10) / 10]); if (b.crumbs.length > 400) b.crumbs.splice(1, 1); }
+  },
+  /* nothing in sight: keep looking (it never wanders out of the loaded world, and turns now and then) */
+  seek(m, dt) {
+    const b = m.bb, T = b.trip, W = G.world, out = { x: 0, z: 0 };
+    T.legT += dt;
+    let ax = Math.round(Math.sin(T.dir)), az = Math.round(Math.cos(T.dir));
+    const turn = () => { T.dir += (Math.random() < 0.5 ? 1 : -1) * Math.PI / 2; T.legT = 0; T.stuckT = 0; };
+    if (!W.isLoaded(m.pos.x + ax * 12, m.pos.z + az * 12) || Math.hypot(m.pos.x + ax * 4 - T.sx, m.pos.z + az * 4 - T.sz) > 64 || T.legT > 45) { turn(); return out; }
+    if (T.level === null || T.walkT > 0) {
+      // on the ground: walk and look around (or off someone's build before digging down)
+      T.walkT = (T.walkT || 0) - dt;
+      const w = this.walkTo(m, m.pos.x + ax * 6, m.pos.y, m.pos.z + az * 6, dt, 0.3);
+      if (!w.x && !w.z) T.stuckT = (T.stuckT || 0) + dt * 3;
+      const moved = Math.hypot(m.pos.x - (T.lx || 0), m.pos.z - (T.lz || 0));
+      if (moved > 1) { T.lx = m.pos.x; T.lz = m.pos.z; T.stuckT = 0; } else if ((T.stuckT = (T.stuckT || 0) + dt) > 3) turn();
+      return w;
+    }
+    // underground: a staircase down (or up) to the right depth, then a tunnel two blocks high
+    const x0 = Math.floor(m.pos.x), z0 = Math.floor(m.pos.z), y = Math.floor(m.pos.y + 0.01), fx = x0 + ax, fz = z0 + az;
+    const dy = T.level < y - 0.5 ? -1 : T.level > y + 0.5 ? 1 : 0;
+    const cells = dy < 0 ? [[fx, y - 1, fz], [fx, y, fz], [fx, y + 1, fz], [fx, y + 2, fz]] : dy > 0 ? [[x0, y + 2, z0], [fx, y + 1, fz], [fx, y + 2, fz]] : [[fx, y, fz], [fx, y + 1, fz]];
+    m.yaw = Math.atan2(ax, az);
+    for (const [x, yy, z] of cells) {
+      const id = W.getBlock(x, yy, z), d = DEFS[id];
+      if (!d || !d.solid) continue;
+      if (this.protectedAt(x, yy, z) && yy > 1) { T.walkT = 2.5; return out; } // someone built here: dig somewhere else
+      if (!this.safeToDig(x, yy, z) || d.hardness >= 50 || d.hardness < 0) { turn(); return out; }
+      b.digT = (b.digT || 0) + dt;
+      if (Math.random() < dt * 6) { m.swingT = 0.3; G.particles.burst(x + 0.5, yy + 0.5, z + 0.5, [0x888888, 0x666666], 2, 1, 0.08); }
+      if (b.digT >= this.mineTime(m, id) * 0.75) { b.digT = 0; this.breakFor(m, x, yy, z, b.res.ids.has(id) || /_ore$/.test(d.key)); }
+      return out;
+    }
+    // the way is open: step along the middle of the tunnel
+    if (!this.safeAhead(m, ax, az)) { turn(); return out; }
+    const cx = x0 + 0.5 - m.pos.x, cz = z0 + 0.5 - m.pos.z;
+    const res = { x: ax + (ax ? 0 : cx * 2), z: az + (az ? 0 : cz * 2), speed: 2.6 };
+    if (dy > 0 && m.onGround && W.getBlock(fx, y, fz) && DEFS[W.getBlock(fx, y, fz)].solid) res.jump = true;
+    const moved = Math.hypot(m.pos.x - (T.lx || 0), m.pos.z - (T.lz || 0));
+    if (moved > 0.8) { T.lx = m.pos.x; T.lz = m.pos.z; T.stuckT = 0; } else if ((T.stuckT = (T.stuckT || 0) + dt) > 4) turn();
+    return res;
+  },
+  /* a few blocks around the bot, for ores in the tunnel walls */
+  findNear(m, ids, r) {
+    const W = G.world, bx = Math.floor(m.pos.x), by = Math.floor(m.pos.y), bz = Math.floor(m.pos.z);
+    let best = null, bd = Infinity;
+    for (let dy = -r; dy <= r + 1; dy++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+      const x = bx + dx, y = by + dy, z = bz + dz;
+      if (y < 1 || !ids.has(W.getBlock(x, y, z)) || this.protectedAt(x, y, z) || (m.bb.skip && m.bb.skip.has(x + ',' + y + ',' + z))) continue;
+      const d = Math.abs(dx) + Math.abs(dy) + Math.abs(dz); if (d < bd) { bd = d; best = { x, y, z }; }
+    }
+    return best;
+  },
+  /* found them all (or ran out of time) */
+  tripDone(m) {
+    const b = m.bb, T = b.trip, res = b.res;
+    this.smeltLoot(m, res);
+    const prod = T.got, n = prod ? this.count(b, prod) : 0;
+    T.done = true;
+    if (!n) { this.say(m, 'I looked everywhere but couldn\'t find any ' + res.label + '. Sorry!' + (b.bring ? ' Coming back.' : ' Call me when you want me.')); }
+    if (b.queue && b.queue.length) { this.finish(m); return; }
+    if (b.bring) { if (n) this.say(m, 'Got ' + this.itemText(prod, n) + '! Bringing ' + (n > 1 ? 'them' : 'it') + ' to you.'); this.doCmd(m, { c: 'follow' }, b.from || { ent: G.player, peer: null, name: Net.nick }, true); return; }
+    if (n) this.say(m, ['I got ' + this.itemText(prod, n) + '! Say "' + m.customName + ' come back" when you want ' + (n > 1 ? 'them' : 'it') + '.', 'Found ' + this.itemText(prod, n) + '! I\'ll wait here till you call me.'][Math.random() * 2 | 0]);
+    b.mode = 'stay';
+  },
+  /* ancient debris goes in the furnace: netherite scrap (and once more for an ingot) */
+  smeltLoot(m, res) {
+    const b = m.bb;
+    if (!res || !res.nether || res.label === 'ancient debris') return;
+    const n = this.count(b, ID.ancient_debris); if (!n) return;
+    this.take(b, ID.ancient_debris, n);
+    this.addItem(m, res.label === 'netherite' ? ID.netherite_ingot : ID.netherite_scrap, n);
+    this.say(m, 'I smelted the ancient debris in my furnace!');
+  },
+
+  /* ---------- the Nether: walk to a portal and go through ---------- */
+  findPortalBlock(pos, R) {
+    const W = G.world, pid = ID.nether_portal, r = Math.ceil((R || 80) / 16), pcx = Math.floor(pos.x) >> 4, pcz = Math.floor(pos.z) >> 4;
+    let best = null, bd = Infinity;
+    for (let cz = pcz - r; cz <= pcz + r; cz++) for (let cx = pcx - r; cx <= pcx + r; cx++) {
+      const c = W.chunks.get(W.key(cx, cz)); if (!c || !c.data) continue;
+      let i = c.data.indexOf(pid);
+      while (i >= 0) {
+        const x = cx * 16 + (i & 15), z = cz * 16 + ((i >> 4) & 15), y = i >> 8;
+        if (W.getBlock(x, y - 1, z) !== pid) { const d = Math.hypot(x + 0.5 - pos.x, z + 0.5 - pos.z) + Math.abs(y - pos.y); if (d < bd) { bd = d; best = { x, y, z }; } }
+        i = c.data.indexOf(pid, i + 1);
+      }
+    }
+    return best;
+  },
+  startNether(m, want, ok) {
+    const b = m.bb;
+    if (DEFS[this.gear(m).pick].tool.tier < 4) { this.say(m, 'I need a diamond pickaxe to mine ancient debris! Throw me one (press Q) and ask again.'); this.finish(m); return; }
+    let p = this.findPortalBlock(m.pos, G.world.renderDist * 16);
+    if (!p && this.count(b, ID.obsidian) >= 10 && this.count(b, ID.flint_and_steel) > 0) {
+      const s = this.freeSpot(m, 2);
+      if (s) { this.take(b, ID.obsidian, 10); G.world.buildPortal(s.x, s.y, s.z, true); G.sound.play('fireball', m.pos); p = { x: s.x, y: s.y, z: s.z }; this.say(m, 'I built a Nether portal!'); }
+    }
+    if (!p) { this.say(m, 'I can\'t find a Nether portal near here. Build one (or throw me 10 obsidian and a flint and steel) and I\'ll go!'); this.finish(m); return; }
+    b.mode = 'portal'; b.portal = p; b.left = want; b.timer = 150; b.bestD = Infinity; b.lostT = 0;
+    b.trip = { nether: true, got: this.product(b.res), level: 15, legT: 0 };
+    ok('I\'m going to the Nether to find ' + (b.res.label === 'ancient debris' ? want + ' ancient debris' : this.itemText(this.product(b.res), want)) + '! Wish me luck!');
+  },
+  /* ---------- away: too far off to be in the loaded world (or in another dimension) ---------- */
+  fake(name) { return { customName: name, dead: false, removed: false, fake: true }; },
+  goAway(m, through) {
+    const b = m.bb || {}, P = G.player, n = m.customName;
+    const r = { dim: G.dim, x: m.pos.x, y: m.pos.y, z: m.pos.z, task: 'stay', t: 0 };
+    if (through) Object.assign(r, { dim: through.dim, x: through.x, y: through.y, z: through.z, task: 'mine', res: b.res.label, left: b.left, bring: !!b.bring, portal: through.portal, walk: 20 });
+    else if (b.mode === 'mine' && b.trip && !b.trip.done) Object.assign(r, { task: 'mine', res: b.res.label, left: b.left, bring: !!b.bring });
+    else if (b.mode === 'portal' && b.portal) Object.assign(r, { task: 'portal', res: b.res.label, left: b.left, bring: !!b.bring, eta: Math.hypot(b.portal.x - m.pos.x, b.portal.z - m.pos.z) / 4.3, portal: { dim: G.dim, x: b.portal.x, y: b.portal.y, z: b.portal.z } });
+    else if (['follow', 'guard', 'return', 'give', 'goto', 'dance'].includes(b.mode)) Object.assign(r, { task: 'return', give: b.mode === 'give' || (b.giveItems && b.giveItems.length) ? b.giveItems || 'all' : null });
+    if (r.task !== 'return' && b.crumbs && b.crumbs.length > 1 && r.dim === G.dim) r.crumbs = b.crumbs.slice(-300);
+    if (b.mode === 'return' && b.path && b.path.length) r.path = b.path.slice(0, 300);
+    if (b.trip && b.trip.portal) r.portal = b.trip.portal;
+    if (b.trip && b.trip.done) r.done = true;
+    this.saveBag(m);
+    (this.away = this.away || {})[n] = r;
+    this.dirty = true;
+    m.removeSilently();
+  },
+  /* time passes for bots that are away: they keep working, or walk back */
+  awayTick(dt) {
+    const P = G.player, W = G.world, rd = W.renderDist * 16 - 12;
+    for (const n of Object.keys(this.away)) {
+      const r = this.away[n];
+      if (!this.names().includes(n)) { delete this.away[n]; this.dirty = true; continue; }
+      r.t = (r.t || 0) + dt;
+      const near = r.dim === G.dim && W.isLoaded(r.x, r.z) && Math.hypot(r.x - P.pos.x, r.z - P.pos.z) < rd - 6;
+      if (near && !P.dead) { this.arrive(n, r); continue; }
+      if (r.task === 'mine') {
+        if (r.walk > 0) { r.walk -= dt; continue; }
+        const per = (BOT_FIND_SECS[r.res] || 6) * (r.res && /netherite|debris/.test(r.res) && this.bagHas(n, ID.netherite_pickaxe) ? 0.8 : 1);
+        if (r.t >= per * (0.6 + Math.random() * 0.8)) {
+          r.t = 0;
+          const res = this.findResource(' ' + r.res + ' '); if (!res) { r.task = 'stay'; continue; }
+          const prod = /netherite|debris/.test(r.res) ? ID.ancient_debris : this.product(res), got = /redstone|lapis/.test(r.res) ? 4 : 1;
+          this.bagAdd(n, prod, got);
+          r.left -= got;
+          if (r.left > 0 && Date.now() - (r.toldAt || 0) > 25000) { r.toldAt = Date.now(); this.say(this.fake(n), ['Found ' + (prod === ID.ancient_debris ? 'some ancient debris' : this.itemText(prod, got)) + '! ' + r.left + ' more to go.', 'Yes! Another one! ' + r.left + ' more.', r.dim === 'nether' && Math.random() < 0.5 ? 'A ghast is shooting at me, but I found more debris!' : 'Still digging... found one more!'][Math.random() * 3 | 0]); }
+          if (r.left <= 0) {
+            const bag = this.bagOf(n);
+            if ((r.res === 'netherite' || r.res === 'netherite scrap') && bag.bag[ID.ancient_debris]) { const k = bag.bag[ID.ancient_debris], to = r.res === 'netherite' ? ID.netherite_ingot : ID.netherite_scrap; delete bag.bag[ID.ancient_debris]; bag.bag[to] = (bag.bag[to] || 0) + k; this.say(this.fake(n), 'I smelted the ancient debris in my furnace!'); }
+            this.dirty = true;
+            const res2 = this.findResource(' ' + r.res + ' '), pid = res2 ? this.product(res2) : prod, have = this.countOf(n, pid);
+            r.done = true;
+            if (r.bring) { r.task = 'return'; r.give = [{ key: DEFS[pid].key, n: have }]; r.t = 0; this.say(this.fake(n), 'Got ' + this.itemText(pid, have) + '! Coming back to give ' + (have > 1 ? 'them' : 'it') + ' to you.'); }
+            else { r.task = 'stay'; r.give = null; this.say(this.fake(n), 'I got ' + this.itemText(pid, have) + '! Say "' + n + ' come back" when you want ' + (have > 1 ? 'them' : 'it') + '.'); }
+          }
+        }
+      } else if (r.task === 'portal') {
+        if (r.t >= (r.eta || 10)) { const p = r.portal; Object.assign(r, { dim: 'nether', x: p.x / 8, y: 15, z: p.z / 8, task: 'mine', walk: 20, t: 0 }); }
+      } else if (r.task === 'return') {
+        // walking back: through the portal first if it's in another dimension
+        if (r.dim !== G.dim) {
+          if (r.t < 18) continue;
+          const here = r.portal && r.portal.dim === G.dim ? r.portal : this.findPortalBlock(P.pos, rd) || null;
+          const sc = r.dim === 'nether' && G.dim === 'overworld' ? 8 : r.dim === 'overworld' && G.dim === 'nether' ? 1 / 8 : 1;
+          Object.assign(r, here ? { x: here.x + 0.5, y: here.y, z: here.z + 0.5, viaPortal: true } : { x: r.x * sc, z: r.z * sc, y: P.pos.y });
+          r.dim = G.dim; r.crumbs = null; r.path = null; this.dirty = true;
+          continue;
+        }
+        const step = 4.3 * dt;
+        if (r.path && r.path.length) {
+          let left = step;
+          while (left > 0 && r.path.length) { const c = r.path[0], d = Math.hypot(c[0] - r.x, c[1] - r.y, c[2] - r.z); if (d <= left) { left -= d; r.x = c[0]; r.y = c[1]; r.z = c[2]; r.path.shift(); } else { r.x += (c[0] - r.x) / d * left; r.y += (c[1] - r.y) / d * left; r.z += (c[2] - r.z) / d * left; left = 0; } }
+        } else {
+          const dx = P.pos.x - r.x, dz = P.pos.z - r.z, d = Math.hypot(dx, dz) || 1;
+          r.x += dx / d * Math.min(step, d); r.z += dz / d * Math.min(step, d);
+        }
+      }
+    }
+  },
+  /* a bot that was away is here again, at the place it got to */
+  arrive(n, r) {
+    const W = G.world, P = G.player;
+    let spot = this.standAt(r.x, r.y, r.z, 3) || this.standAt(r.x, P.pos.y, r.z, 4);
+    if (!spot) {
+      // somewhere it can stand, a little closer
+      const dx = r.x - P.pos.x, dz = r.z - P.pos.z, d = Math.hypot(dx, dz) || 1;
+      for (let k = Math.min(d, 40); k > 6 && !spot; k -= 6) spot = this.standAt(P.pos.x + dx / d * k, P.pos.y, P.pos.z + dz / d * k, 8);
+      if (!spot) spot = { x: P.pos.x + dx / d * 6, y: P.pos.y, z: P.pos.z + dz / d * 6 };
+    }
+    delete this.away[n]; this.dirty = true;
+    const m = this.spawn(n, null, spot);
+    const b = m.bb;
+    if (r.viaPortal) { G.particles.burst(spot.x, spot.y + 1, spot.z, [0xaa44ff, 0x6a1ad8], 20, 2); G.sound.play('teleport', m.pos); }
+    const lead = { ent: G.player, peer: null, name: Net.nick };
+    if ((r.task === 'mine' && !r.done) || r.task === 'portal') {
+      const res = this.findResource(' ' + r.res + ' ');
+      if (res) { this.doCmd(m, { c: 'mine', res, n: Math.max(1, r.left), trip: true, bring: r.bring }, lead, false); b.trip && (b.trip.sx = m.pos.x, b.trip.sz = m.pos.z); if (r.crumbs) b.crumbs = r.crumbs.concat(b.crumbs || []); return; }
+    }
+    if (r.task === 'return') {
+      b.lead = lead;
+      if (r.give) b.giveItems = r.give === 'all' ? null : r.give;
+      if (r.path && r.path.length) { b.mode = 'return'; b.path = r.path; b.wantGive = !!r.give; }
+      else b.mode = r.give ? 'give' : 'follow';
+      return;
+    }
+    b.mode = 'stay'; b.lead = lead;
+    if (r.done || r.task === 'mine') { b.trip = { done: true, got: null }; }
+    if (r.crumbs) b.crumbs = r.crumbs;
+  },
+  /* a spot near (x, y, z) where a player could stand */
+  standAt(x, y, z, r) {
+    const W = G.world;
+    for (let k = 0; k <= r; k++) for (let a = 0; a < (k ? 8 : 1); a++) {
+      const fx = Math.floor(x + Math.cos(a / 8 * 6.283) * k), fz = Math.floor(z + Math.sin(a / 8 * 6.283) * k);
+      if (!W.isLoaded(fx, fz)) continue;
+      for (let dy = 0; dy <= 8; dy++) for (const s of dy ? [1, -1] : [1]) {
+        const yy = Math.floor(y) + dy * s, below = W.getBlock(fx, yy - 1, fz), bd = DEFS[below];
+        if (bd && bd.solid && below !== ID.lava && below !== ID.magma_block && !W.collides(fx + 0.5, yy, fz + 0.5, 0.6, 1.8) && !W.liquidAt(fx + 0.5, yy + 0.1, fz + 0.5)) return { x: fx + 0.5, y: yy, z: fz + 0.5 };
+      }
+    }
+    return null;
+  },
+  /* orders for a bot that's away */
+  awayOrder(n, steps, from, text, viaClaude) {
+    const r = this.away[n]; if (!r) return;
+    const f = this.fake(n), say = t => this.say(f, t), st = steps[0] || null, P = G.player;
+    const where = () => r.dim !== G.dim ? 'in the ' + (r.dim === 'nether' ? 'Nether' : r.dim === 'end' ? 'End' : 'Overworld') : Math.round(Math.hypot(r.x - P.pos.x, r.z - P.pos.z)) + ' blocks away';
+    if (!st) { if (viaClaude) this.chatter(text, from, null); else say(this.awayStatus(n) + ' Say "' + n + ' come back" to call me.'); return; }
+    switch (st.c) {
+      case 'follow': case 'give': case 'goto': case 'guard':
+        if (r.task === 'return') { say('I\'m coming! I\'m ' + where() + '.'); return; }
+        r.give = st.c === 'give' ? (st.items && st.items.length ? st.items : 'all') : (r.done && r.res ? (() => { const res = this.findResource(' ' + r.res + ' '), pid = res && this.product(res); return pid && this.countOf(n, pid) ? [{ key: DEFS[pid].key, n: this.countOf(n, pid) }] : null; })() : null);
+        r.task = 'return'; r.t = 0; if (r.crumbs && r.dim === G.dim) r.path = r.crumbs.slice().reverse(); r.crumbs = null;
+        say(r.dim !== G.dim ? 'Coming! I\'m ' + where() + ', I\'ll come back through the portal.' : 'Coming back! I\'m ' + where() + '.');
+        return;
+      case 'stay': if (r.task === 'return') r.task = 'stay'; say('Okay, I\'ll stay here.'); return;
+      case 'bag': { const b = this.bagOf(n); say(this.bagCount(b) ? 'I have ' + this.bagText(b) + '.' : 'My pockets are empty.'); return; }
+      case 'mine':
+        if (!!st.res.nether !== (r.dim === 'nether')) { say('I\'m ' + where() + '. Call me back first, then ask me!'); return; }
+        Object.assign(r, { task: 'mine', res: st.res.label, left: st.n || 3, bring: !!st.bring, done: false, t: 0 }); say('Okay, I\'ll look for ' + st.res.label + ' here!'); return;
+    }
+    say('I\'m ' + where() + ' right now! Say "' + n + ' come back" first.');
+  },
+  awayStatus(n) {
+    const r = this.away[n]; if (!r) return '';
+    const P = G.player, where = r.dim !== G.dim ? 'in the ' + (r.dim === 'nether' ? 'Nether' : r.dim === 'end' ? 'End' : 'Overworld') : Math.round(Math.hypot(r.x - P.pos.x, r.z - P.pos.z)) + ' blocks away';
+    return r.task === 'mine' ? 'I\'m ' + where + ', looking for ' + r.res + ' (' + Math.max(0, r.left) + ' more to find).' : r.task === 'return' ? 'I\'m on my way back, ' + where + '.' : r.task === 'portal' ? 'I\'m walking to the Nether portal.' : 'I\'m ' + where + ', waiting for you.';
+  },
+  /* the bags of all bots, kept in the browser so things given to a bot stay with it */
+  dataKey() { return 'blockrealm-botdata-' + (G.seed !== undefined ? G.seed : 'x') + '-' + (Net.nick || ''); },
+  loadData() {
+    const key = this.dataKey(); if (this.dataFor === key) return;
+    this.dataFor = key; this.bags = {}; this.away = {};
+    let o = null; try { o = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { o = null; }
+    if (!o || typeof o !== 'object') return;
+    const toBag = x => { const bag = {}, special = []; if (x && x.bag) for (const [k, n] of Object.entries(x.bag)) if (ID[k] !== undefined && n > 0) bag[ID[k]] = Math.min(99999, n | 0); if (x && Array.isArray(x.sp)) for (const s of x.sp.slice(0, 64)) if (s && ID[s.k] !== undefined) special.push({ id: ID[s.k], count: Math.max(1, s.c | 0), e: s.e ? cleanEnch(s.e) : undefined, n: s.n ? cleanName(s.n) : undefined }); return { bag, special }; };
+    if (o.bags) for (const [n, x] of Object.entries(o.bags)) this.bags[n] = toBag(x);
+    if (o.away) for (const [n, r] of Object.entries(o.away)) if (r && typeof r === 'object' && Number.isFinite(r.x) && Number.isFinite(r.z) && ['overworld', 'nether', 'end'].includes(r.dim)) this.away[n] = r;
+  },
+  saveData() {
+    this.dirty = false;
+    for (const m of this.mine()) if (!m.dead) this.saveBag(m);
+    const bags = {};
+    for (const [n, b] of Object.entries(this.bags || {})) {
+      const bag = {}; for (const [id, c] of Object.entries(b.bag || {})) if (DEFS[id] && c > 0) bag[DEFS[id].key] = c;
+      bags[n] = { bag, sp: (b.special || []).map(s => ({ k: DEFS[s.id].key, c: s.count, e: s.e, n: s.n })) };
+    }
+    try { localStorage.setItem(this.dataKey(), JSON.stringify({ bags, away: this.away })); } catch (e) { /* no storage */ }
+  },
+  saveBag(m) { if (m.bb) (this.bags = this.bags || {})[m.customName] = { bag: m.bb.bag, special: m.bb.special || [] }; },
+  bagOf(n) { const m = this.mine().find(o => o.customName === n && !o.dead); return m ? m.bb : (this.bags[n] = this.bags[n] || { bag: {}, special: [] }); },
+  bagAdd(n, id, c) { const b = this.bagOf(n); b.bag[id] = (b.bag[id] || 0) + c; this.dirty = true; },
+  bagHas(n, id) { return this.count(this.bagOf(n), id) > 0; },
+  countOf(n, id) { return this.count(this.bagOf(n), id); },
+  /* a bot died: what it carried falls out, like a player's */
+  died(m) {
+    if (m.remoteCtl || !m.bb) return;
+    const b = m.bb;
+    for (const [id, n] of Object.entries(b.bag)) { let left = n; while (left > 0) { const k = Math.min(64, left); left -= k; const d = G.spawnDrop(+id, k, m.pos.x, m.pos.y + 0.6, m.pos.z); d.noBot = true; } }
+    for (const s of b.special || []) { const d = G.spawnDrop(s.id, s.count, m.pos.x, m.pos.y + 0.6, m.pos.z, undefined, { e: s.e, n: s.n, c: s.c }); d.noBot = true; }
+    const had = this.bagCount(b) > 0;
+    b.bag = {}; b.special = []; b.gear = null;
+    if (this.bags) this.bags[m.customName] = { bag: {}, special: [] };
+    this.dirty = true;
+    G.ui.message(m.customName + ' died!' + (had ? ' Their things dropped where they fell.' : ''), 'red');
+  },
+  /* the player goes through a portal: bots with them come too, the others stay where they are */
+  leaveDim(to) {
+    this.comeAlong = new Set();
+    const P = G.player;
+    for (const m of this.mine()) {
+      if (m.dead) continue;
+      const b = m.bb || {};
+      const withMe = ['follow', 'guard', 'dance', 'give', 'return'].includes(b.mode) && !b.trip && !(b.lead && b.lead.peer) && m.pos.distanceTo(P.pos) < 24;
+      if (withMe) { this.saveBag(m); this.comeAlong.add(m.customName); m.removeSilently(); }
+      else this.goAway(m);
+    }
+    this.saveData();
+  },
   /* what a bot holds in its hand for the job it's doing */
   toolFor(m) {
-    const b = m.bb;
-    if (b.mode === 'attack' || b.mode === 'guard') return ID.diamond_sword;
-    if (b.mode === 'mine' && b.res) return b.res.label === 'wood' ? ID.diamond_axe : /dirt|sand|gravel|clay|snow/.test(b.res.label) ? ID.diamond_shovel : b.res.label === 'flowers' ? null : ID.diamond_pickaxe;
-    if (b.mode === 'build' && b.plan && b.plan.cells.length) return b.plan.cells[0][3] === ID.water ? ID.water_bucket : b.plan.cells[0][3] || ID.diamond_shovel;
+    const b = m.bb, g = this.gear(m);
+    if (b.mode === 'attack' || b.mode === 'guard') return g.sword;
+    if (b.mode === 'mine' && b.res) return b.res.label === 'wood' ? g.axe : /dirt|sand|gravel|clay|snow/.test(b.res.label) ? g.shovel : b.res.label === 'flowers' ? null : g.pick;
+    if (b.mode === 'craft' && b.craft && b.craft.steps[b.craft.i]) return ID[b.craft.steps[b.craft.i].r.out] || null;
+    if (b.mode === 'return' || b.mode === 'portal') return g.pick;
+    if (b.mode === 'build' && b.plan && b.plan.cells.length) return b.plan.cells[0][3] === ID.water ? ID.water_bucket : b.plan.cells[0][3] || g.shovel;
     return null;
   },
   hold(m, id) { if (typeof setHeldItem === 'function' && m.parts && m.parts.arms && m.parts.arms[1]) setHeldItem(m, id && DEFS[id] ? id : 0); },
@@ -911,10 +1721,11 @@ const Bots = {
         + this.context(from) + '\n\n'
         + 'PERSONALITIES: ' + bots.map(m => m.customName + ' ' + (BOT_PERSONALITY[m.customName] || 'friendly and curious')).join('; ') + '.\n'
         + 'RULES: Talk like a friendly gamer kid: short, simple words, at most 25 words per reply, no emojis. Keep everything kind and kid-friendly. Never ask for or remember personal information (real names, age, address, school, phone, photos). If asked whether you are real, say you are AI bot friends in the game. Use what you know about the surroundings to give smart, specific answers and Minecraft tips (crafting, where to find things, staying safe). Be honest: if there is none of something nearby, say so and suggest something.\n'
-        + 'ACTIONS a bot can do (a plan is a list of steps, done in order): follow (who), stay, wander, guard (who), attack (target: a mob type, "monsters", or a player name - only when asked), hunt (target: beef, pork, chicken, wool or food; count), mine (target: wood, stone, dirt, sand, gravel, clay, coal, iron, gold, diamonds, redstone, lapis, emeralds, copper, flowers, pumpkins, melons; count), give (who: hands over what it carries), goto (target: ' + (this.places().map(p => p.label.replace(/^the |^your /, '')).join(', ') || 'none known') + '), build (target: house, tower, wall, bridge, farm, pool, torches), dance, jump.\n'
+        + 'ACTIONS a bot can do (a plan is a list of steps, done in order): follow (who; also "come back" for a bot that is away - it walks back, never teleports), stay, wander, guard (who), attack (target: a mob type, "monsters", or a player name - only when asked), hunt (target: beef, pork, chicken, wool or food; count), mine (target: wood, stone, dirt, sand, gravel, clay, coal, iron, gold, diamonds, redstone, lapis, emeralds, copper, flowers, pumpkins, melons, netherite scrap, netherite, ancient debris; count; trip: true to go off alone digging until found - rare ores always do; bring: true to come back and hand them over when done. Netherite things mean a trip through the nearest Nether portal and need a diamond pickaxe), craft (target: any item name, e.g. "diamond pickaxe", "netherite pickaxe", "sticks", "bread"; count; uses what the bot carries, walks to a crafting table, furnace or smithing table nearby or puts its own down; netherite gear = the diamond item + 1 netherite ingot at a smithing table), give (who; target: item names to hand over, or empty for everything), goto (target: ' + (this.places().map(p => p.label.replace(/^the |^your /, '')).join(', ') || 'none known') + '), build (target: house, tower, wall, bridge, farm, pool, torches), dance, jump.\n'
+        + 'ITEMS: players give bots things by throwing them (press Q) near the bot; bots catch them, use the best tools and armor they have (iron ones when they have none) and keep them. A bot that is away (see BOTS AWAY) can only come back, stay, say what it has, or keep searching.\n'
         + 'Recent chat (oldest first):\n' + (Chat.log.slice(-20).map(l => '<' + l.who + '> ' + l.text).join('\n') || '(nothing yet)') + '\n\n'
         + from.name + ' just said: "' + text + '"' + (addressed ? ' (talking to ' + addressed.map(m => m.customName).join(', ') + ')' : '') + '\n\n'
-        + 'Reply with JSON only: {"replies":[{"bot":"<bot name>","text":"<what it says>","plan":[{"action":"<action>","target":"<target or empty>","count":<number or 0>,"who":"<player name or empty>"}]}],"remember":"<a short new fact worth remembering about the game or what players like, or empty>"}\n'
+        + 'Reply with JSON only: {"replies":[{"bot":"<bot name>","text":"<what it says>","plan":[{"action":"<action>","target":"<target or empty>","count":<number or 0>,"who":"<player name or empty>","trip":<true or false>,"bring":<true or false>}]}],"remember":"<a short new fact worth remembering about the game or what players like, or empty>"}\n'
         + 'Usually one bot replies (the one spoken to, or whoever fits best); at most three. If players ask for something to be done, the bots asked (or the best ones for the job) agree and put it in their plan - split big jobs between bots (one gets wood while another builds). For a plain chat, plan is []. Do not repeat what a bot already said.';
       const res = await sample.json(prompt, { modelTier: 'quick', cache: false });
       const list = res && Array.isArray(res.replies) ? res.replies.slice(0, 4) : [];
@@ -923,6 +1734,14 @@ const Bots = {
       let first = true, delay = 0;
       for (const r of list) {
         if (!r || typeof r.bot !== 'string') continue;
+        const an = Object.keys(this.away || {}).find(n => n.toLowerCase() === r.bot.toLowerCase().trim());
+        if (an) {
+          const said = typeof r.text === 'string' ? r.text : '';
+          if (said) { setTimeout(() => this.say(this.fake(an), said), delay); delay += 1100; }
+          const st = (Array.isArray(r.plan) ? r.plan : []).slice(0, 3).map(x => this.stepFromClaude(x, from, text)).filter(Boolean);
+          if (st.length) { const was = this.say; this.say = () => {}; try { this.awayOrder(an, st, from, text, false); } finally { this.say = was; } }
+          first = false; continue;
+        }
         const m = bots.find(o => o.customName.toLowerCase() === r.bot.toLowerCase().trim()) || (first ? (addressed && addressed[0]) || bots[0] : null);
         if (!m || m.dead) continue;
         const said = typeof r.text === 'string' ? r.text : '';
@@ -947,14 +1766,16 @@ const Bots = {
     const n = Math.max(0, Math.min(64, Math.floor(+st.count || 0))) || 0;
     const who = typeof st.who === 'string' && st.who.trim() ? this.findPlayer(' ' + st.who.toLowerCase().replace(/[^a-z0-9 ]/g, ' ') + ' ', from) : null;
     switch (act) {
-      case 'mine': { const r = this.findResource(tgt); return r ? { c: 'mine', res: r, n: n || this.findNumber(' ' + String(text).toLowerCase() + ' ') } : null; }
+      case 'mine': { const r = this.findResource(tgt); return r ? { c: 'mine', res: r, n: n || this.findNumber(' ' + String(text).toLowerCase() + ' '), trip: st.trip === true, bring: st.bring === true } : null; }
+      case 'craft': case 'smelt': case 'make': case 'smith': { const t = this.craftTarget(' make' + tgt); return t ? { c: 'craft', key: t.key, n: n || t.n || 1, all: t.all && !n, give: st.bring === true || / (for me|give) /.test(' ' + String(text).toLowerCase() + ' ') } : null; }
+      case 'come': case 'come back': case 'return': return { c: 'follow', lead: who || this.findPlayer(tgt, from) };
       case 'hunt': { const f = this.findFood(tgt) || { label: 'food', types: ['cow', 'pig', 'chicken', 'sheep'] }; return { c: 'hunt', types: f.types, label: f.label, n }; }
       case 'attack': { const prey = this.findPrey(' attack' + tgt, from) || { hostile: true }; return prey.me ? null : { c: 'attack', prey }; }
       case 'build': return { c: 'build', what: this.buildWhat(tgt) || 'house' };
       case 'goto': { const pl = this.findPlace(tgt) || this.places().find(p => tgt.includes(p.label.replace(/^the |^your /, ''))); return pl ? { c: 'goto', place: pl } : who ? { c: 'follow', lead: who } : null; }
-      case 'follow': case 'come': return { c: 'follow', lead: who || this.findPlayer(tgt, from) };
+      case 'follow': return { c: 'follow', lead: who || this.findPlayer(tgt, from) };
       case 'guard': return { c: 'guard', lead: who };
-      case 'give': return { c: 'give', lead: who || this.findPlayer(tgt, from) };
+      case 'give': return { c: 'give', lead: who || this.findPlayer(' ', from), items: this.findItems(tgt).map(it => ({ key: it.key, n: it.n || n })) };
       case 'stay': case 'dance': case 'wander': case 'jump': return { c: act };
     }
     return null;
@@ -982,7 +1803,9 @@ const Bots = {
     for (const p of Net.proxies()) pl.push(p.remote.name + ' (' + (p.mode || 'survival') + (p.held && DEFS[p.held] ? ', holding ' + DEFS[p.held].name : '') + ', ' + where(p.pos.x, p.pos.z) + ')');
     L.push('PLAYERS: ' + pl.join('; ') + '.');
     // the bots
-    L.push('BOTS (you): ' + this.mine().filter(m => !m.dead).map(m => { const b = m.bb || {}; return m.customName + ' (doing: ' + (b.mode === 'mine' && b.res ? 'getting ' + b.res.label : b.mode === 'build' && b.plan ? 'building a ' + b.plan.what : b.mode === 'attack' && b.prey && b.prey.hunt ? 'hunting' : b.mode === 'goto' && b.dest ? 'going to ' + b.dest.label : b.mode || 'follow') + (b.lead && b.lead.name && b.mode === 'follow' ? ' ' + b.lead.name : '') + ', health ' + Math.round(m.hp) + '/20' + (this.bagCount(b) ? ', carrying ' + this.bagText(b) : '') + (b.queue && b.queue.length ? ', then ' + b.queue.length + ' more jobs' : '') + ', ' + where(m.pos.x, m.pos.z) + ')'; }).join('; ') + '.');
+    L.push('BOTS (you): ' + this.mine().filter(m => !m.dead).map(m => { const b = m.bb || {}; return m.customName + ' (doing: ' + (b.mode === 'mine' && b.res ? 'getting ' + b.res.label : b.mode === 'build' && b.plan ? 'building a ' + b.plan.what : b.mode === 'attack' && b.prey && b.prey.hunt ? 'hunting' : b.mode === 'goto' && b.dest ? 'going to ' + b.dest.label : b.mode || 'follow') + (b.lead && b.lead.name && b.mode === 'follow' ? ' ' + b.lead.name : '') + ', health ' + Math.round(m.hp) + '/20' + (b.mode === 'craft' && b.craft ? ', crafting ' + this.keyText(b.craft.key, 0) : '') + (b.trip ? (b.trip.done ? ', finished a trip and waiting there' : ', on a trip') : '') + ', using ' + DEFS[this.gear(m).pick].name.toLowerCase() + ' and ' + DEFS[this.gear(m).sword].name.toLowerCase() + (m.botArmor ? ', wearing armor' : '') + (this.bagCount(b) ? ', carrying ' + this.bagText(b) : ', carrying nothing') + (b.queue && b.queue.length ? ', then ' + b.queue.length + ' more jobs' : '') + ', ' + where(m.pos.x, m.pos.z) + ')'; }).join('; ') + '.');
+    const aw = Object.keys(this.away || {}).filter(n => this.names().includes(n));
+    if (aw.length) L.push('BOTS AWAY (not here, out of sight): ' + aw.map(n => n + ': "' + this.awayStatus(n) + '"' + (this.bagCount(this.bagOf(n)) ? ' carrying ' + this.bagText(this.bagOf(n)) : '')).join('; ') + '.');
     // animals and monsters
     const mobs = {};
     for (const o of G.mobs) {
