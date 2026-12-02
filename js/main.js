@@ -2705,7 +2705,7 @@ function makeWorld(seed, legacy) {
 /* tamed animals, mobs shut in a pen or on a rope, and boats are kept in the save, one list per dimension:
    [type, x, y, z, sitting, flags (1 tame, 2 penned, 4 baby, 8 boat or rope), time left to grow up, health,
     horse armor, chest contents, rope ('p' = held by you, or the fence [x, y, z]), facing] */
-const keepsForever = m => (m.tame || m.penned || m.T.boat || m.leash || m.customName) && !m.dead && !m.remoteCtl;
+const keepsForever = m => (m.tame || m.penned || m.T.boat || m.leash || m.customName) && !m.dead && !m.remoteCtl && !m.T.bot; // bots come back by themselves (js/bots.js)
 const slotsJSON = sl => sl.map(slotToArr);
 function serializeMob(m) {
   return [m.type, +m.pos.x.toFixed(2), +m.pos.y.toFixed(2), +m.pos.z.toFixed(2), m.sitting ? 1 : 0,
@@ -3511,7 +3511,7 @@ G.setState = (s) => {
   const was = G.state;
   G.state = s;
   document.body.dataset.state = s;
-  if (s === 'play' && was !== 'paused' && G.world && G.player && G.applyMenuSet) { G.applyMenuSet(); G.castleSetup(); setTimeout(() => { if (G.state !== 'play') return; G.giveBackAllayLoot(); G.giveBackOmar(); G.giveBackPets(); const P = G.player; for (const it of G.pendingPocket || []) G.spawnDrop(it.id, it.count, P.pos.x, P.pos.y + 0.5, P.pos.z, undefined, slotExtras(it)); G.pendingPocket = null; }, 3000); }
+  if (s === 'play' && was !== 'paused' && G.world && G.player && G.applyMenuSet) { G.applyMenuSet(); G.castleSetup(); G.playSince = Date.now(); setTimeout(() => { if (G.state !== 'play') return; G.giveBackAllayLoot(); G.giveBackOmar(); G.giveBackPets(); const P = G.player; for (const it of G.pendingPocket || []) G.spawnDrop(it.id, it.count, P.pos.x, P.pos.y + 0.5, P.pos.z, undefined, slotExtras(it)); G.pendingPocket = null; }, 3000); }
 };
 G.lock = () => {
   if (Input.touch || Input.fallback || Pad.active) return;
@@ -3759,6 +3759,7 @@ function frame(now) {
   if (running) G.tickAmbient(dt);
   G.world.update(P.pos.x, P.pos.z, running ? 6 : 12);
   Net.tick(dt);
+  if (G.Bots) G.Bots.tick(dt);
 
   // camera
   const eye = P.eyePos();

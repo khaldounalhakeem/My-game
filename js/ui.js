@@ -101,6 +101,18 @@ const UI = {
     const all = $('messages').children;
     if (all.length > 6) all[0].remove();
   },
+  /* a chat line: <name> text (bots in blue) */
+  chatLine(who, text, bot) {
+    const p = document.createElement('p');
+    p.className = 'chat-line' + (bot ? ' bot' : '');
+    const b = document.createElement('b'); b.textContent = '<' + who + '> ';
+    p.appendChild(b); p.appendChild(document.createTextNode(text));
+    $('chat-log').appendChild(p);
+    setTimeout(() => p.classList.add('fade'), 12000);
+    setTimeout(() => p.remove(), 13500);
+    const all = $('chat-log').children;
+    if (all.length > 8) all[0].remove();
+  },
   /* a short note under the crosshair saying what just hurt you and how many hearts */
   damagePopup(amount, cause) {
     const el = $('dmg-popup');
@@ -796,7 +808,7 @@ const UI = {
   },
   /* ---------- the command line (worlds with cheats) ---------- */
   openCommand(start) {
-    if (!G.cheats) { this.message('Commands are off in this world. Turn on "Allow Cheats" when you make a world.', 'purple'); return; }
+    if (!G.cheats && start === '/') { this.message('Commands are off in this world. Turn on "Allow Cheats" when you make a world.', 'purple'); return; }
     $('cmd-box').hidden = false; const i = $('cmd-input'); i.value = start || '/'; G.unlock();
     if (G.state === 'play' || G.state === 'paused') { $('menu-pause').hidden = true; G.setState('sign'); }
     setTimeout(() => i.focus(), 30);
@@ -1437,7 +1449,7 @@ const UI = {
       this.message('Game mode: ' + next[0].toUpperCase() + next.slice(1));
     });
     $('btn-commands').addEventListener('click', () => this.openCommand('/'));
-    $('cmd-go').addEventListener('click', () => { const v = $('cmd-input').value; $('cmd-input').value = ''; this.closeCommand(); if (v.trim()) G.runCommand(v); });
+    $('cmd-go').addEventListener('click', () => { const v = $('cmd-input').value; $('cmd-input').value = ''; this.closeCommand(); if (!v.trim()) return; if (v.trim()[0] === '/') G.runCommand(v); else if (G.Chat) G.Chat.send(v); });
     $('cmd-x').addEventListener('click', () => this.closeCommand());
     $('cmd-input').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') $('cmd-go').click(); else if (e.key === 'Escape') this.closeCommand(); });
     $('btn-rules').addEventListener('click', () => { const b = $('pause-rules'); b.hidden = !b.hidden; if (!b.hidden && T()) { const all = {}; for (const [k] of GAME_RULES) all[k] = G.menuRule(k); this.renderRules(b, all, (k, v) => { all[k] = v; menuRule(k, v); }); return; } if (!b.hidden) this.renderRules(b, G.rules, (k, v) => { G.setRule(k, v); this.syncPause(); }); });
@@ -1449,6 +1461,14 @@ const UI = {
     $('cw-type').addEventListener('click', () => { const N = G.newWorld, order = ['default', 'flat', 'large', 'amplified', 'single']; N.type = order[(order.indexOf(N.type) + 1) % order.length]; this.renderCreate(); });
     $('cw-biome').addEventListener('click', () => { const N = G.newWorld; let b = N.biome; do { b = (b + 1) % BIOME_NAMES.length; } while (b === BIOME.LUSH_CAVES || b === BIOME.DRIPSTONE_CAVES || b === BIOME.DEEP_DARK); N.biome = b; this.renderCreate(); });
     $('btn-dragon').addEventListener('click', () => { if (G.summonDragon()) G.resume(); });
+    $('btn-bot-add').addEventListener('click', () => {
+      if (!G.Bots) return;
+      if (G.dim !== 'overworld') { this.message('Bot friends can only join in the Overworld.', 'purple'); return; }
+      if (G.Bots.names().length >= BOT_MAX) { this.message('That\'s the most bot friends you can have (' + BOT_MAX + ').', 'purple'); return; }
+      const got = G.Bots.add(1);
+      if (got.length) { this.message(got[0] + ' joined the game! Press T or Chat to talk.', 'gold'); G.resume(); setTimeout(() => { const m = G.Bots.mine().find(o => o.customName === got[0]); if (m) G.Bots.say(m, 'Hi everyone!'); }, 800); }
+    });
+    $('btn-bot-del').addEventListener('click', () => { if (!G.Bots) return; const n = G.Bots.names().length; G.Bots.removeAll(); this.message(n ? 'Your bot friends went home.' : 'You have no bot friends here.', 'gold'); });
     $('btn-time').addEventListener('click', () => { G.time = G.isNight() ? 0.02 : 0.52; G.timeEventAt = Date.now(); this.message(G.isNight() ? 'Night falls.' : 'The sun rises.'); });
     $('btn-cam').addEventListener('click', () => { G.camMode = (G.camMode + 1) % 3; if (T()) this.syncSettings(); else this.syncPause(); });
     $('btn-save').addEventListener('click', () => { G.save(); this.message('World saved in this browser.'); });
@@ -1627,6 +1647,7 @@ const UI = {
     hold('t-pause', () => { if (G.state === 'play') G.pause(); });
     $('btn-flag').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.toggleFlag(); });
     hold('t-drop', () => { if (G.state === 'play') G.player.dropHeld(false); });
+    $('t-chat').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); if (G.state === 'play') this.openCommand(''); });
   },
 
   keyPress(k, e) {

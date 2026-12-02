@@ -1,5 +1,5 @@
 'use strict';
-const VERSION_TAG = 'v127 claude';
+const VERSION_TAG = 'v128 claude';
 /* Multiplayer: everyone who has this page open shares one claude.ai "room". Each player's
    presence says which world (seed) they are in, where they stand, and their latest block
    changes; players in the same world see each other. Without the room the game is single-player. */
@@ -378,7 +378,7 @@ const Net = {
         sl: P.sleeping ? 1 : 0, sb: P.sleeping ? [P.sleeping.x, P.sleeping.y, P.sleeping.z] : null,
         ar: [36, 37, 38, 39].map(i => (P.inv.slots[i] ? P.inv.slots[i].id : 0)), ae: [36, 37, 38, 39].reduce((m, i, k) => m | (P.inv.slots[i] && P.inv.slots[i].e ? 1 << k : 0), 0), ex: this.blasts,
         mh: this.mobHits, rq: this.askRing, gv: this.giveRing, gm: this.giveMobRing,
-        ws: this.wsInfo || null,
+        ws: this.wsInfo || null, ct: typeof Chat !== 'undefined' ? Chat.outgoing() : null,
         rd: P.riding && P.riding.nid ? [P.riding.nid, P.seat || 0] : null,
         oc: G.ui.chest && !G.ui.chest.mob && !G.ui.chest.ender ? G.chestKey(G.ui.chest.x, G.ui.chest.y, G.ui.chest.z) : null,
         mb: null, mbi: null, dr: null, pk: null, sg: null, fu: null, cs: null,
@@ -421,7 +421,7 @@ const Net = {
           if (part.length) { base[key] = part; size += 8; this.partAt[key] = start + part.length; }
         }
       }
-    } else Object.assign(base, { ar: null, ex: null, m: null, d: null, p: null, r: null, s: null, h: null, x: null, e: null, a: null, mb: null, mbi: null, mh: null, dr: null, pk: null, rq: null, gv: null, gm: null, cs: null, oc: null, ws: null, rd: null, fu: null });
+    } else Object.assign(base, { ar: null, ex: null, m: null, d: null, p: null, r: null, s: null, h: null, x: null, e: null, a: null, mb: null, mbi: null, mh: null, dr: null, pk: null, rq: null, gv: null, gm: null, cs: null, oc: null, ws: null, rd: null, fu: null, ct: null });
     this.room.presence(base).then(() => {
       this.sendOk++;
       if (this.sendErr || this.error) { this.sendErr = ''; this.error = ''; this.render(); }
@@ -1207,6 +1207,7 @@ const Net = {
       return;
     }
     if (!wasIn) { G.ui.message(name + ' joined your world!', 'gold'); rp.inSince = Date.now(); }
+    if (pr.ct && typeof Chat !== 'undefined') Chat.incoming(rp, pr.ct);
     // the whole world as they have it (everything built before we got here)
     const ws = pr.ws;
     if (Array.isArray(ws) && ws.length === 4 && typeof ws[0] === 'string' && /^[\w-]{1,40}$/.test(ws[0]) && Number.isFinite(ws[1]) && isInt(ws[2]) && isInt(ws[3]) && ws[3] > 0 && ws[3] <= 60

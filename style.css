@@ -100,6 +100,16 @@ body[data-state="inventory"] #crosshair { display: none; }
 }
 #messages p.fade { opacity: 0; }
 .tone-gold { color: var(--gold); }
+#chat-log {
+  position: absolute; left: max(12px, env(safe-area-inset-left, 0px)); top: 22%;
+  display: flex; flex-direction: column; gap: 2px; max-width: min(480px, 62vw); pointer-events: none;
+}
+#chat-log p { margin: 0; padding: 2px 8px; background: rgba(0, 0, 0, 0.45); color: #fff; font-size: 18px; line-height: 1.15; transition: opacity 1.2s; overflow-wrap: anywhere; }
+#chat-log p b { color: #ffe9a0; font-weight: normal; }
+#chat-log p.bot b { color: #8fd0ff; }
+#chat-log p.fade { opacity: 0; }
+.bot-row { display: flex; gap: 6px; width: 100%; }
+.bot-row .btn { flex: 1; font-size: 14px; }
 .tone-purple { color: #e2a2ff; }
 #debug {
   position: absolute; left: 10px; top: calc(10px + env(safe-area-inset-top, 0px)); margin: 0;

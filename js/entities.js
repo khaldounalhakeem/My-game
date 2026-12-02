@@ -213,6 +213,7 @@ const lovesFood = (type, id) => !!(id && DEFS[id] && BREED_FOOD[type] && BREED_F
 
 /* ---------- mob definitions ---------- */
 const MOB_TYPES = {
+  bot: { name: 'Player', hp: 20, w: 0.6, h: 1.8, speed: 4.3, bot: true, xp: 0, drops: [] }, // a bot friend (js/bots.js)
   zombie: { name: 'Zombie', hp: 20, w: 0.6, h: 1.95, speed: 2.3, hostile: true, dmg: 3, burns: true, xp: 5, drops: [['rotten_flesh', 0, 2]] },
   skeleton: { name: 'Skeleton', hp: 20, w: 0.6, h: 1.95, speed: 2.4, hostile: true, ranged: true, dmg: 3, burns: true, xp: 5, drops: [['bone', 0, 2], ['arrow', 0, 2]] },
   creeper: { name: 'Creeper', hp: 20, w: 0.6, h: 1.7, speed: 2.5, hostile: true, explode: true, xp: 5, drops: [['gunpowder', 0, 2]] },
@@ -378,6 +379,7 @@ function buildMoreModel(type, g, P) {
   for (const [w, h, d, c, x, y, z] of M.x || []) addBox(g, w, h, d, mat(c), x, y, z);
 }
 function buildMobModel(type) {
+  if (type === 'bot') return buildPlayerModel(0); // dressed by its name later
   const g = new THREE.Group();
   const P = { legs: [], arms: [], head: null, wings: [] };
   if (MORE_MOBS[type]) buildMoreModel(type, g, P);
@@ -1399,7 +1401,11 @@ class Mob {
         if (d < golemDist) { golemDist = d; golemTarget = m; }
       }
     }
-    if (this.rider) {
+    if (T.bot) {
+      // a bot friend: its brain says where to go (js/bots.js)
+      const r = G.botBrain ? G.botBrain(this, dt) : null;
+      if (r) { moveX = r.x || 0; moveZ = r.z || 0; if (r.speed) speed = r.speed; if (r.jump && this.onGround) this.vel.y = 8.5; }
+    } else if (this.rider) {
       // the player is steering this horse
       const dv = this.drive || { x: 0, z: 0 };
       moveX = dv.x; moveZ = dv.z; speed = 8;
@@ -1651,7 +1657,7 @@ class Mob {
     this.soundT -= dt;
     if (this.soundT <= 0) {
       this.soundT = this.type === 'bee' ? 1.2 + Math.random() * 1.5 : this.type === 'warden' ? 1.1 : 6 + Math.random() * 10; // bees keep buzzing; the warden's heart keeps beating
-      if (dist < (this.type === 'bee' ? 10 : 20)) G.sound.play('mob_' + this.type, this.pos);
+      if (dist < (this.type === 'bee' ? 10 : 20) && !T.bot) G.sound.play('mob_' + this.type, this.pos);
     }
 
     // animate
@@ -1671,6 +1677,7 @@ class Mob {
       this.parts.arms.forEach((a, i) => { a.rotation.x = (i ? sw : -sw) * 0.6 + lift; });
     }
     if (this.type === 'enderman') this.parts.arms.forEach((a, i) => { a.rotation.x = i ? sw : -sw; });
+    if (T.bot && G.Bots) G.Bots.animate(this, dt, sw);
     if (this.type === 'chicken') this.parts.wings.forEach((w, i) => { w.rotation.z = (this.onGround ? 0 : Math.sin(performance.now() / 50) * 0.8) * (i ? 1 : -1); });
     let ry = this.mesh.rotation.y, d = this.yaw - ry;
     while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
@@ -1719,6 +1726,7 @@ class Mob {
       this.pos.x += this.kbSx || 0; this.pos.z += this.kbSz || 0; this.pos.y += Math.sin(Math.min(1, (0.45 - (this.kbOy || 0)) / 0.45) * Math.PI) * 0.4 * ((this.kbOy || 0) > 0 ? 1 : 0);
       const sw = Math.sin(this.walk) * Math.min(1, hs / 2) * 0.8;
       if (this.type !== 'ghast' && this.type !== 'spider' && this.type !== 'cave_spider') this.parts.legs.forEach((L, i) => { L.rotation.x = (i % 2 === (i < 2 ? 0 : 1) ? sw : -sw); });
+      if (this.T.bot && G.Bots) G.Bots.animate(this, dt, sw);
     }
     const f = this.netFlags || 0;
     this.tame = !!(f & 2); this.sitting = !!(f & 4);

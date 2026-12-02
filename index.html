@@ -18,6 +18,7 @@
   <div id="coords" hidden></div>
   <div id="effects" hidden></div>
   <div id="messages" aria-live="polite"></div>
+  <div id="chat-log" aria-live="polite"></div>
   <pre id="debug" hidden></pre>
   <div id="online" hidden></div>
   <div id="online-diag"></div>
@@ -51,6 +52,7 @@
   <button id="t-sneak" class="tbtn" type="button" aria-label="Sneak or fly down">&#9660;</button>
   <div id="t-top">
     <button id="btn-flag" class="tbtn small" type="button" hidden>Show flag</button>
+    <button id="t-chat" class="tbtn small" type="button">Chat</button>
     <button id="t-drop" class="tbtn small" type="button">Drop</button>
     <button id="t-inv" class="tbtn small" type="button">Items</button>
     <button id="t-pause" class="tbtn small" type="button">Menu</button>
@@ -188,7 +190,7 @@
   </div>
 </section>
 
-<div id="cmd-box" class="cmd-box" hidden><input id="cmd-input" type="text" autocomplete="off" spellcheck="false" placeholder="/help to see the commands" aria-label="Command"><button id="cmd-go" class="btn small" type="button">Go</button><button id="cmd-x" class="btn small" type="button">Close</button></div>
+<div id="cmd-box" class="cmd-box" hidden><input id="cmd-input" type="text" autocomplete="off" spellcheck="false" placeholder="Say something to everyone... (/ for commands)" aria-label="Chat" maxlength="120"><button id="cmd-go" class="btn small" type="button">Go</button><button id="cmd-x" class="btn small" type="button">Close</button></div>
 <section id="menu-sign" class="screen dim" hidden>
   <div class="panel menu sign-panel">
     <h2>Write on the sign</h2>
@@ -212,6 +214,7 @@
       <button id="btn-commands" class="btn wide" type="button" hidden>Commands ( / )</button>
       <button id="btn-dragon" class="btn wide gold" type="button">Summon a dragon</button>
       <button id="btn-time" class="btn wide" type="button">Make it night</button>
+      <div class="bot-row"><button id="btn-bot-add" class="btn" type="button">Add a bot friend</button><button id="btn-bot-del" class="btn" type="button">Send bots home</button></div>
       <p id="players" class="players"></p>
       <div id="pad-help" class="pad-help" hidden>
         <div><b>R2</b> mine / attack</div><div><b>L2</b> place / use / eat</div>
@@ -325,5 +328,6 @@
 <script src="js/cloud.js"></script>
 <script src="js/gamepad.js"></script>
 <script src="js/main.js"></script>
+<script src="js/bots.js"></script>
 </body>
 </html>
