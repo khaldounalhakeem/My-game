@@ -479,7 +479,10 @@ function buildMobModel(type) {
     addBox(head, 0.1, 0.12, 0.06, dark, -0.12, 0.23, -0.05); addBox(head, 0.1, 0.12, 0.06, dark, 0.12, 0.23, -0.05);
     const tail = addBox(g, 0.12, 0.12, 0.5, fur, 0, 0.72, -0.62); tail.rotation.x = 0.6; P.tail = tail;
     const collar = addBox(g, 0.44, 0.1, 0.44, lam(0xc8202a), 0, 0.84, 0.32); collar.visible = false; P.collar = collar;
-    P.armorParts = [addBox(g, 0.5, 0.48, 0.9, lam(0xa86a5a), 0, 0.64, 0)]; P.armorParts[0].visible = false;
+    // dog armor: a piece over the back and a bigger one over the fluffy chest, each a little larger than what
+    // it covers (the same size made the fur and the armor flicker through each other)
+    P.armorParts = [addBox(g, 0.48, 0.48, 0.5, lam(0xa86a5a), 0, 0.62, -0.19), addBox(g, 0.56, 0.56, 0.45, lam(0xa86a5a), 0, 0.68, 0.22)];
+    for (const a of P.armorParts) a.visible = false;
   } else if (type === 'cat') {
     // a small ginger tabby
     const fur = lam(0xe0902a), dark = lam(0xc8701a);
