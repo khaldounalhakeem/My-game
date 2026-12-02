@@ -3850,6 +3850,9 @@ function boot() {
   migrateOldSave();
   recoverWorlds();
   G.cloudInit = Cloud.init();
+  // the first time someone opens the game here (no name yet, and their account knows none): ask it
+  { let had = true; try { had = !!localStorage.getItem('blockrealm-nick'); } catch (e) { had = true; }
+    if (!had) Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 4000))]).then(() => { let now = false; try { now = !!localStorage.getItem('blockrealm-nick'); } catch (e) { now = true; } if (!now && G.state === 'title' && !document.querySelector('.copy-pick')) G.ui.askName(); }); }
   G.applyOptions();
   const recent = G.worldList()[0];
   G.bootRecent = !!recent;

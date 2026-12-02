@@ -508,3 +508,5 @@ body:not([data-state="play"]) #online-diag { display: none; }
 .cmd-box input { flex: 1; font: 16px monospace; color: #fff; background: rgba(0,0,0,0.5); border: 1px solid #888; padding: 6px; }
 .opt-row { display: flex; align-items: center; gap: 8px; }
 .hc-hearts .heart { filter: hue-rotate(-20deg) saturate(1.4) brightness(0.85); }
+.copy-card .name-ask { display: block; width: 100%; box-sizing: border-box; margin: 10px 0 12px; padding: 10px 12px; font: inherit; font-size: 20px; background: #111; color: #fff; border: 3px solid #5a5a5a; outline: none; }
+.copy-card .name-ask:focus { border-color: var(--gold); }

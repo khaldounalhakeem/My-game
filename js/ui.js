@@ -1272,6 +1272,30 @@ const UI = {
   },
 
   /* the device forgot who's playing: pick your name from the players saved online. Resolves to a name, or null. */
+  /* someone new opens the game: ask their name (it is only theirs, on this device and in their account) */
+  askName() {
+    return new Promise(done => {
+      if (document.querySelector('.copy-pick')) { done(null); return; }
+      const box = document.createElement('div'); box.className = 'copy-pick';
+      const card = document.createElement('div'); card.className = 'copy-card';
+      const h = document.createElement('h3'); h.textContent = 'Welcome to BlockRealm!';
+      const p = document.createElement('p'); p.textContent = "What's your name? Your friends will see it above your head.";
+      const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 16; inp.autocomplete = 'off'; inp.spellcheck = false; inp.placeholder = 'Your name'; inp.className = 'name-ask';
+      const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'btn mc gold'; ok.textContent = "Let's play!";
+      const go = () => {
+        const n = inp.value.trim();
+        if (!n) { inp.focus(); return; }
+        Net.setNick(n); $('nick').value = Net.nick; this.renderNameFace && this.renderNameFace();
+        box.remove(); G.sound.play('click'); done(Net.nick);
+      };
+      ok.addEventListener('click', go);
+      inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go(); });
+      card.append(h, p, inp, ok);
+      box.appendChild(card);
+      document.body.appendChild(box);
+      setTimeout(() => inp.focus(), 50);
+    });
+  },
   whoIsPlaying(players) {
     return new Promise(done => {
       const box = document.createElement('div'); box.className = 'copy-pick';
@@ -1286,7 +1310,7 @@ const UI = {
         card.appendChild(b);
       }
       const x = document.createElement('button'); x.type = 'button'; x.className = 'btn'; x.textContent = "Someone new";
-      x.addEventListener('click', () => { close(null); G.ui.message('Type your name in the box at the top left, so your worlds are saved under it.', 'gold'); });
+      x.addEventListener('click', () => { close(null); G.ui.askName(); });
       card.appendChild(x);
       box.appendChild(card);
       document.body.appendChild(box);
