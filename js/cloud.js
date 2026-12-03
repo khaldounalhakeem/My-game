@@ -79,7 +79,7 @@ const Cloud = {
     try { localStorage.setItem('blockrealm-acct', a.id); } catch (e) { /* no storage */ }
     Net.setNick(a.name, true);
     if (G.ui.renderNameFace) G.ui.renderNameFace();
-    if (G.claimOldWorlds) G.claimOldWorlds(a.id, oldNick);
+    if (G.claimOldWorlds) G.claimOldWorlds();
     a.last = Date.now(); this.saveAccounts();
     if (G.afterAccount) G.afterAccount();
   },
@@ -222,7 +222,7 @@ const Cloud = {
   async push(id) {
     if (!this.ready || this.pushing[id]) return;
     let text = null;
-    try { text = localStorage.getItem(G.worldKey(id)); } catch (e) { text = null; }
+    text = G.readSave ? G.readSave(id) : null;
     if (!text && G.worldId === id && G.lastSaveText) text = G.lastSaveText; // storage refused it: still save online
     if (!text) return;
     this.pushing[id] = true;

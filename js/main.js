@@ -3288,7 +3288,7 @@ G.continueSaved = async (id) => {
   // your own online copy is used when this device has none or an older one. Someone else's copy is
   // only used if you pick it yourself.
   let here = null;
-  try { here = entry ? localStorage.getItem(worldKey(entry.id)) : null; } catch (e) { here = null; }
+  here = entry ? G.readSave(entry.id) : null;
   if (entry && Cloud.ready) {
     await Cloud.readIndex();
     const mine = Cloud.mine(entry.id);
@@ -3311,6 +3311,8 @@ G.continueSaved = async (id) => {
       let text = await Cloud.pull(pick);
       // a copy written by an older game (no list of block numbers) never replaces a newer-format save here
       if (text && here && pick === mine && !text.includes('"pal"') && here.includes('"pal"')) text = null;
+      // a brand-new world saved online by mistake never replaces a much bigger one on this device
+      if (text && here && pick === mine && here.length > text.length * 1.3 + 20000) text = null;
       if (text) {
         try { localStorage.setItem(worldKey(entry.id), text); } catch (e) { G.cloudCopy = text; }
         const list = G.worldList(), w = list.find(x => x.id === entry.id);
@@ -3319,7 +3321,7 @@ G.continueSaved = async (id) => {
     }
   }
   let s = null;
-  try { s = entry ? JSON.parse(localStorage.getItem(worldKey(entry.id)) || G.cloudCopy || 'null') : null; } catch (e) { s = null; }
+  try { s = entry ? JSON.parse(G.readSave(entry.id) || G.cloudCopy || 'null') : null; } catch (e) { s = null; }
   G.cloudCopy = null;
   if (!s) { G.ui.message('No saved world found.'); return; }
   translateSave(s);
@@ -3440,25 +3442,37 @@ G.worldList = () => {
   try { const l = JSON.parse(localStorage.getItem(worldsKey())); return Array.isArray(l) ? l.filter(w => w && w.id) : []; } catch (e) { return []; }
 };
 G.worldKey = id => worldKey(id);
-/* the worlds this device had before accounts belong to the player who used it then: the first time
-   they sign in here, those worlds move into their account (nobody else gets them) */
-G.claimOldWorlds = (acct, oldNick) => {
-  let owner = null, list = [];
-  try { owner = localStorage.getItem('blockrealm-old-worlds-owner'); list = JSON.parse(localStorage.getItem(WORLDS_KEY) || '[]'); } catch (e) { return; }
-  if (owner || !Array.isArray(list) || !list.length) return;
-  const slug = n => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (oldNick && !/^Player\d{3}$/.test(oldNick) && slug(oldNick) !== acct) return; // they belong to someone else
+/* the worlds this device had before accounts: we can't tell whose they were (brothers shared the
+   name box), so every player who signs in here gets them in their list. Nothing is copied: a world
+   you haven't played since reads the old save, and your own save starts the next time you play it. */
+G.claimOldWorlds = () => {
+  if (!G.acct) return;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(WORLDS_KEY) || '[]'); } catch (e) { return; }
+  if (!Array.isArray(list) || !list.length) return;
   try {
     const mine = G.worldList();
+    let changed = false;
     for (const w of list) {
-      if (!w || !w.id || mine.find(x => x.id === w.id)) continue;
-      const t = localStorage.getItem('blockrealm-world-' + w.id);
-      if (t) localStorage.setItem(worldKey(w.id), t);
-      mine.push(w);
+      if (!w || !w.id) continue;
+      const old = localStorage.getItem('blockrealm-world-' + w.id);
+      if (!old) continue;
+      const have = mine.find(x => x.id === w.id), own = localStorage.getItem(worldKey(w.id));
+      // a brand-new copy in this account (made by mistake) and a much bigger old one: the old one wins
+      if (have && own && old.length > own.length * 1.3 + 20000) {
+        localStorage.setItem(worldKey(w.id) + '-backup', own); localStorage.removeItem(worldKey(w.id));
+        have.name = w.name || have.name; changed = true; continue;
+      }
+      if (!have) { mine.push(Object.assign({}, w)); changed = true; }
     }
-    writeWorldList(mine.sort((a, b) => (b.last || 0) - (a.last || 0)));
-    localStorage.setItem('blockrealm-old-worlds-owner', acct);
-  } catch (e) { /* storage full: they're online anyway */ }
+    if (changed) writeWorldList(mine.sort((a, b) => (b.last || 0) - (a.last || 0)));
+  } catch (e) { /* storage full */ }
+};
+/* a world's save on this device: your own, or (not played since accounts came) the old one */
+G.readSave = id => {
+  let t = null;
+  try { t = localStorage.getItem(worldKey(id)); if (!t && G.acct) t = localStorage.getItem('blockrealm-world-' + id); } catch (e) { t = null; }
+  return t;
 };
 G.afterAccount = () => { refreshContinue(); const recent = G.worldList()[0]; if (G.state === 'title' && G.previewWorld) G.previewWorld(recent ? String(recent.seed) : null); };
 G.writeWorldList = list => writeWorldList(list);
