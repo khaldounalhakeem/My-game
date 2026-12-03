@@ -3236,6 +3236,30 @@ G.startNew = (mode, name) => {
   const seedNow = txt ? seedFromText(txt) : G.seed;
   // a seed you played before takes you back to that world instead of starting over
   if (G.findWorld(seedNow)) { G.continueSaved(String(seedNow)); return; }
+  // this device forgot the world, but it's saved online for you (or a lost copy is waiting): open that, never a fresh one
+  if (G.cloudInit && !G.startChecked) {
+    G.startChecked = true;
+    const fromMP = G.ui.fromMultiplayer;
+    G.ui.message('Looking for your world online...');
+    (async () => {
+      try {
+        await Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 15000))]);
+        if (Cloud.ready) {
+          await Cloud.readIndex();
+          const id = String(seedNow), mine = Cloud.mine(id);
+          if (mine || await Cloud.hasRestore(id)) {
+            if (!G.findWorld(id)) G.writeWorldList([{ id, name: (mine && mine.name) || name || 'My World', seed: seedNow, mode: (mine && mine.mode) || mode, last: 0, cloud: true }, ...G.worldList()]);
+            G.startChecked = false;
+            G.continueSaved(id);
+            return;
+          }
+        }
+      } catch (e) { /* start fresh below */ }
+      G.ui.fromMultiplayer = fromMP;
+      try { G.startNew(mode, name); } finally { G.ui.fromMultiplayer = false; G.startChecked = false; }
+    })();
+    return;
+  }
   G.worldId = String(seedNow);
   G.worldName = (name || '').trim() || 'New World';
   G.adoptName = G.ui.fromMultiplayer && !(Net.friendWorldName && Net.friendWorldName(seedNow));
@@ -3289,7 +3313,7 @@ G.continueSaved = async (id) => {
 async function openSaved(id) {
   Sound.init();
   // let the online saves finish starting up first (a few seconds at most), so nothing waiting online is missed
-  if (G.cloudInit && !Cloud.ready) { G.ui.message('Getting your online saves...'); await Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 6000))]); }
+  if (G.cloudInit && !G.cloudDone) { if (!Cloud.ready) G.ui.message('Getting your online saves...'); await Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 15000))]); }
   const entry = id ? G.findWorld(id) : (G.myLastWorld && G.findWorld(G.myLastWorld)) || G.worldList()[0];
   // your own online copy is used when this device has none or an older one. Someone else's copy is
   // only used if you pick it yourself.
@@ -3899,7 +3923,7 @@ function boot() {
   Net.init();
   migrateOldSave();
   recoverWorlds();
-  G.cloudInit = Cloud.init();
+  G.cloudInit = Cloud.init().finally(() => { G.cloudDone = true; });
   // the first time someone opens the game here (no name yet, and their account knows none): ask it
   { let had = true; try { had = !!localStorage.getItem('blockrealm-nick'); } catch (e) { had = true; }
     if (!had) Promise.race([G.cloudInit, new Promise(r => setTimeout(r, window.claude ? 20000 : 4000))]).then(() => { let now = false; try { now = !!localStorage.getItem('blockrealm-nick'); } catch (e) { now = true; } if (!now && G.state === 'title' && !document.querySelector('.copy-pick')) G.ui.askName(); }); }

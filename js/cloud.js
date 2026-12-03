@@ -183,6 +183,14 @@ const Cloud = {
     }
     return null;
   },
+  /* is there a lost world waiting for this player (without using it up)? */
+  async hasRestore(id) {
+    if (!this.ready) return false;
+    for (const kind of ['gift_', 'restore_']) {
+      try { const m = await this.col.doc(kind + this.me() + '_' + id).get(); if (m.exists && !m.data().done) return true; } catch (e) { /* offline */ }
+    }
+    return false;
+  },
   async restoreFrom(pre) {
     try {
       const meta = await this.col.doc(pre).get();
@@ -219,6 +227,7 @@ const Cloud = {
     this.timers[id] = setTimeout(() => this.push(id), wait);
   },
 
+  keptBig: {},
   async push(id) {
     if (!this.ready || this.pushing[id]) return;
     let text = null;
@@ -230,6 +239,24 @@ const Cloud = {
       const nick = (typeof Net !== 'undefined' && Net.nick) || 'Player', p = this.me();
       const entry = G.findWorld(id) || {}, last = entry.last || Date.now();
       const c = { id, p }, pre = this.prefix(c), parts = Math.ceil(text.length / CLOUD_CHUNK);
+      // a much bigger copy online is never lost: it's kept aside before a small (new) one goes over it
+      if (!this.keptBig[pre]) {
+        this.keptBig[pre] = true;
+        try {
+          const om = await this.col.doc(pre).get(), op = om.exists ? +om.data().parts || 0 : 0;
+          if (op > parts) {
+            let old = '';
+            for (let i = 0; i < op; i++) { const d = await this.col.doc(pre + '_' + i).get(); old += d.exists ? d.data().d || '' : ''; }
+            if (old.length > text.length * 1.3 + 20000) {
+              const kp = 'keep_' + p + '_' + id, km = await this.col.doc(kp).get();
+              if (!km.exists || (+km.data().size || 0) < old.length) {
+                for (let i = 0; i < op; i++) await this.col.doc(kp + '_' + i).set({ d: old.slice(i * CLOUD_CHUNK, (i + 1) * CLOUD_CHUNK) });
+                await this.col.doc(kp).set({ parts: op, size: old.length, kept: Date.now() });
+              }
+            }
+          }
+        } catch (e) { /* keep going */ }
+      }
       for (let i = 0; i < parts; i++) await this.col.doc(pre + '_' + i).set({ d: text.slice(i * CLOUD_CHUNK, (i + 1) * CLOUD_CHUNK) });
       await this.col.doc(pre).set({ parts, last, nick });
       const snap = await this.col.doc('backups').get();
