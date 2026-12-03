@@ -1285,6 +1285,64 @@ const UI = {
 
   /* the device forgot who's playing: pick your name from the players saved online. Resolves to a name, or null. */
   /* someone new opens the game: ask their name (it is only theirs, on this device and in their account) */
+  /* every saved world we can find, online in this account (any player's) and on this device (any
+     player's, and from before accounts): pick yours and it goes into your world list */
+  async findWorlds() {
+    document.querySelectorAll('.copy-pick').forEach(b => b.remove());
+    const box = document.createElement('div'); box.className = 'copy-pick';
+    const card = document.createElement('div'); card.className = 'copy-card';
+    const h = document.createElement('h3'); h.textContent = 'Find my lost worlds';
+    const p = document.createElement('p'); p.textContent = 'Looking...';
+    card.append(h, p); box.appendChild(card); document.body.appendChild(box);
+    const close = () => box.remove();
+    const found = [];
+    const nameOf = t => { const m = /"name":"((?:[^"\\]|\\.){0,40})"/.exec(t.slice(0, 600)); return m ? m[1] : 'My World'; };
+    const fieldOf = (t, k) => { const m = new RegExp('"' + k + '":("?)([^,"}]*)\\1').exec(t.slice(0, 600)); return m ? m[2] : ''; };
+    const who = id => { const a = (Cloud.accounts || []).find(x => x.id === id); return a ? a.name : id; };
+    // on this device
+    let keys = []; try { keys = Object.keys(localStorage); } catch (e) { keys = []; }
+    for (const k of keys) {
+      const m = /^blockrealm-(?:([a-z0-9]+)-)?world-([^]+?)(-backup)?$/.exec(k);
+      if (!m || k === 'blockrealm-worlds') continue;
+      let t = null; try { t = localStorage.getItem(k); } catch (e) { t = null; }
+      if (!t || t[0] !== '{') continue;
+      found.push({ id: m[2], name: nameOf(t), seed: fieldOf(t, 'seed'), mode: fieldOf(t, 'mode'), size: t.length, where: 'On this device' + (m[1] ? ' · ' + who(m[1]) + (m[3] ? ' (backup)' : '') : ' · from before accounts'), text: t });
+    }
+    // online, in this account
+    if (Cloud.ready) {
+      const idx = await Cloud.readIndex();
+      for (const c of idx) found.push({ id: c.id, name: c.name || 'My World', seed: c.seed, mode: c.mode, last: c.last, where: 'Online · ' + (c.p ? (c.nick || who(c.p)) : c.dev === 'old' ? 'older backup' : 'from a device'), cloud: c });
+    }
+    card.textContent = ''; card.append(h);
+    if (!found.length) { p.textContent = 'No saved worlds found, online in this account or on this device. If you played on another tablet, computer or Claude login, your worlds are there.'; card.append(p); }
+    else p.textContent = 'Tap the one that is yours. The bigger it is, the more you built in it. It goes into your world list.';
+    if (found.length) card.append(p);
+    const list = document.createElement('div'); list.className = 'find-list';
+    found.sort((a, b) => (b.size || 0) - (a.size || 0) || (b.last || 0) - (a.last || 0));
+    for (const f of found) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn';
+      const when = f.last ? ' · saved ' + new Date(f.last).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+      b.textContent = f.name + ' — ' + f.where + when + (f.size ? ' · ' + Math.round(f.size / 1024) + ' KB' : '');
+      b.addEventListener('click', async () => {
+        b.disabled = true; b.textContent = 'Getting it...';
+        const text = f.text || await Cloud.pull(f.cloud);
+        if (!text) { b.textContent = 'Could not get that one, sorry.'; return; }
+        let s = null; try { s = JSON.parse(text); } catch (e) { s = null; }
+        if (!s) { b.textContent = 'That save is broken, sorry.'; return; }
+        const id = String(f.id), key = G.worldKey(id);
+        try { const mine = localStorage.getItem(key); if (mine && mine !== text) localStorage.setItem(key + '-backup', mine); localStorage.setItem(key, text); } catch (e) { G.cloudCopy = text; }
+        const wl = G.worldList().filter(w => w.id !== id);
+        wl.unshift({ id, name: s.name || f.name || 'My World', seed: s.seed, mode: s.mode === 'creative' ? 'creative' : 'survival', last: Date.now() });
+        G.writeWorldList(wl);
+        if (Cloud.queue) Cloud.queue(id, true);
+        close(); this.renderWorldList();
+        this.message('"' + (s.name || 'My World') + '" is in your worlds now!', 'gold');
+      });
+      list.appendChild(b);
+    }
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'btn'; x.textContent = 'Close'; x.addEventListener('click', close);
+    card.append(list, x);
+  },
   /* the name box on the title screen: changes your name (you keep your account and everything in it) */
   async changeName(v) {
     const n = Net.clean(v);
@@ -1544,6 +1602,7 @@ const UI = {
     $('btn-respawn').addEventListener('click', () => { $('menu-dead').hidden = true; G.respawnPlayer(); G.resume(); });
     $('nick').addEventListener('change', () => this.changeName($('nick').value));
     $('switch-player').addEventListener('click', () => Cloud.switchPlayer());
+    $('btn-find-worlds').addEventListener('click', () => this.findWorlds());
     $('nick').addEventListener('keydown', e => e.stopPropagation());
     $('btn-inv-close').addEventListener('click', () => { this.closeInventory(); G.lock(); });
   },
