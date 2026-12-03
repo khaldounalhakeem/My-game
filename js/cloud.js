@@ -47,6 +47,9 @@ const Cloud = {
         if (!shared || await G.ui.confirmName(last)) { Net.setNick(last); if (G.ui.renderNameFace) G.ui.renderNameFace(); G.ui.message('Welcome back, ' + Net.nick + '!'); knowsMe = true; }
         else { await G.ui.askName(true); knowsMe = true; }
       } else knowsMe = true;
+    } else if (knowsMe && G.state === 'title' && !randomName(Net.nick) && this.players.some(p => slugOf(p.name) !== slugOf(Net.nick))) {
+      // this device remembers someone, but others play on this account too: one tap to check it's them
+      if (!(await G.ui.confirmName(Net.nick))) await G.ui.askName(true);
     }
     if (!knowsMe && G.state === 'title') await G.ui.askName(false);
     this.rememberMe();

@@ -101,9 +101,9 @@ const Bots = {
     s.add(Net.nick);
     return s;
   },
-  add(count) {
+  add(count, from) {
     const have = this.names(), taken = this.takenNames(), out = [];
-    for (const n of BOT_NAMES) { if (have.length + out.length >= Math.min(BOT_MAX, have.length + count)) break; if (!have.includes(n) && !taken.has(n)) out.push(n); }
+    for (const n of BOT_NAMES.slice(from || 0).concat(BOT_NAMES.slice(0, from || 0))) { if (have.length + out.length >= Math.min(BOT_MAX, have.length + count)) break; if (!have.includes(n) && !taken.has(n)) out.push(n); }
     for (let i = 1; have.length + out.length < Math.min(BOT_MAX, have.length + count) && i < 99; i++) { const n = 'Bot' + i; if (!have.includes(n) && !taken.has(n)) out.push(n); }
     this.setNames(have.concat(out));
     this.respawnAt = 0;
@@ -136,15 +136,19 @@ const Bots = {
     if (this.checkT > 0 && !now) return;
     const step = Math.min(3, 1 - this.checkT);
     this.checkT = 1;
-    // Nabil asked for five bot friends in his world: they arrive once, by themselves
-    if (!this.gaveFirst && G.seed === 1310457622 && /^nabil$/i.test(Net.nick || '') && Date.now() - (G.playSince || 0) > 6000) {
+    // Nabil asked for five bot friends in his world: they arrive once, by themselves, for whoever plays
+    // there (his brother gets his own five, with other names, so they never mix up)
+    const nick = Net.nick || '', me = nick.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!this.gaveFirst && G.seed === 1310457622 && nick && !/^Player\d{3}$/.test(nick) && Date.now() - (G.playSince || 0) > 8000) {
       this.gaveFirst = true;
-      let done = false; try { done = !!localStorage.getItem('blockrealm-bots-first-' + G.seed); localStorage.setItem('blockrealm-bots-first-' + G.seed, '1'); } catch (e) { done = true; }
+      const fk = 'blockrealm-bots-first-' + G.seed + (me === 'nabil' ? '' : '-' + me);
+      let done = !!this.firstDone; try { done = done || !!localStorage.getItem(fk); localStorage.setItem(fk, '1'); } catch (e) { /* no storage: the world save remembers */ }
+      this.firstDone = true;
       if (!done && !this.names().length) {
-        const got = this.add(5);
+        const got = this.add(5, me === 'nabil' ? 0 : 5);
         G.ui.message(got.join(', ') + ' joined the game!', 'gold');
         G.ui.message('Press T (or the Chat button) to talk to them. Try "follow me", "get wood", "build a house", "fight zombies" or "dance"!', 'gold');
-        setTimeout(() => { const b = this.mine(); b.forEach((m, i) => setTimeout(() => this.say(m, ['Hi Nabil!', 'Hey! What are we doing today?', 'Hello everyone!', 'Hi! I love this world!', 'Let\'s go on an adventure!'][i % 5]), i * 700)); }, 1200);
+        setTimeout(() => { const b = this.mine(); b.forEach((m, i) => setTimeout(() => this.say(m, ['Hi ' + nick + '!', 'Hey! What are we doing today?', 'Hello everyone!', 'Hi! I love this world!', 'Let\'s go on an adventure!'][i % 5]), i * 700)); }, 1200);
         return;
       }
     }
@@ -1802,9 +1806,13 @@ const Bots = {
   },
   /* the bots' names, bags and trips, kept inside the world save as well (so they come back from your
      account even when this device forgets everything) */
-  exportData() { this.saveData(); return { names: this.names(), bags: this.dataObj().bags, away: this.away || {} }; },
+  exportData() { this.saveData(); return { names: this.names(), bags: this.dataObj().bags, away: this.away || {}, first: !!(this.firstDone || this.names().length), who: Net.nick || '' }; },
   importData(o) {
-    if (!o || typeof o !== 'object') return;
+    this.gaveFirst = false; this.firstDone = false;
+    // only your own bots: a copy of someone else's world doesn't hand you their bots and their things
+    const slug = n => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!o || typeof o !== 'object' || (o.who && slug(o.who) !== slug(Net.nick))) return;
+    if (o.first) this.firstDone = true;
     let has = false;
     try { has = !!localStorage.getItem(this.storeKey()); } catch (e) { has = false; }
     if (!has && Array.isArray(o.names)) this.setNames(o.names.filter(n => typeof n === 'string').slice(0, BOT_MAX));
