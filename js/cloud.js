@@ -40,8 +40,13 @@ const Cloud = {
     if (!last && this.players.length) last = this.players[0].name;
     if (!knowsMe && last && !randomName(last)) {
       let now = false; try { now = !!localStorage.getItem('blockrealm-nick'); } catch (e) { now = false; }
-      if (!now || randomName(Net.nick)) { const box = document.querySelector('.copy-pick'); if (box && box.querySelector('.name-ask')) box.remove(); Net.setNick(last); if (G.ui.renderNameFace) G.ui.renderNameFace(); G.ui.message('Welcome back, ' + Net.nick + '!'); }
-      knowsMe = true;
+      if (!now || randomName(Net.nick)) {
+        const box = document.querySelector('.copy-pick'); if (box && box.querySelector('.name-ask')) box.remove();
+        // brothers and sisters can share an account: if more than one plays here, check it's really them
+        const shared = this.players.filter(p => slugOf(p.name) !== slugOf(last)).length > 0;
+        if (!shared || await G.ui.confirmName(last)) { Net.setNick(last); if (G.ui.renderNameFace) G.ui.renderNameFace(); G.ui.message('Welcome back, ' + Net.nick + '!'); knowsMe = true; }
+        else { await G.ui.askName(true); knowsMe = true; }
+      } else knowsMe = true;
     }
     if (!knowsMe && G.state === 'title') await G.ui.askName(false);
     this.rememberMe();

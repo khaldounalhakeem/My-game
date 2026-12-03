@@ -1285,13 +1285,28 @@ const UI = {
 
   /* the device forgot who's playing: pick your name from the players saved online. Resolves to a name, or null. */
   /* someone new opens the game: ask their name (it is only theirs, on this device and in their account) */
+  /* more than one player on this account: "Are you Omar?" (one tap), or type your own name */
+  confirmName(name) {
+    return new Promise(done => {
+      document.querySelectorAll('.copy-pick').forEach(b => b.remove());
+      const box = document.createElement('div'); box.className = 'copy-pick';
+      const card = document.createElement('div'); card.className = 'copy-card';
+      const h = document.createElement('h3'); h.textContent = 'Welcome back!';
+      const p = document.createElement('p'); p.textContent = 'Are you ' + name + '?';
+      const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'btn mc gold'; yes.textContent = 'Yes, I\'m ' + name;
+      const no = document.createElement('button'); no.type = 'button'; no.className = 'btn'; no.textContent = 'No, I\'m someone else';
+      yes.addEventListener('click', () => { box.remove(); G.sound.play('click'); done(true); });
+      no.addEventListener('click', () => { box.remove(); G.sound.play('click'); done(false); });
+      card.append(h, p, yes, no); box.appendChild(card); document.body.appendChild(box);
+    });
+  },
   askName(back) {
     return new Promise(done => {
       if (document.querySelector('.copy-pick')) { done(null); return; }
       const box = document.createElement('div'); box.className = 'copy-pick';
       const card = document.createElement('div'); card.className = 'copy-card';
       const h = document.createElement('h3'); h.textContent = back ? 'Welcome back!' : 'Welcome to BlockRealm!';
-      const p = document.createElement('p'); p.textContent = back ? 'This device forgot who you are. Type the same name you used before and your worlds come back.' : "What's your name? Your friends will see it above your head.";
+      const p = document.createElement('p'); p.textContent = back ? 'Type your name (the same one you always use) and your own worlds come back.' : "What's your name? Your friends will see it above your head.";
       const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 16; inp.autocomplete = 'off'; inp.spellcheck = false; inp.placeholder = 'Your name'; inp.className = 'name-ask';
       const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'btn mc gold'; ok.textContent = "Let's play!";
       const go = () => {
