@@ -3281,6 +3281,12 @@ G.startNew = (mode, name) => {
 };
 
 G.continueSaved = async (id) => {
+  // tapped more than once while it loads: open it once
+  if (G.opening && Date.now() - G.opening < 20000) return;
+  G.opening = Date.now();
+  try { await openSaved(id); } finally { G.opening = 0; }
+};
+async function openSaved(id) {
   Sound.init();
   // let the online saves finish starting up first (a few seconds at most), so nothing waiting online is missed
   if (G.cloudInit && !Cloud.ready) { G.ui.message('Getting your online saves...'); await Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 6000))]); }
@@ -3298,7 +3304,8 @@ G.continueSaved = async (id) => {
     if (gift) {
       try { localStorage.setItem(worldKey(entry.id), gift.text); } catch (e) { G.cloudCopy = gift.text; }
       here = gift.text;
-      G.ui.message('Your lost world is back' + (gift.from ? ' (saved ' + gift.from + ')' : '') + '!', 'gold');
+      G.ui.message('Your lost world is back' + (gift.from ? ' (' + gift.from + ')' : '') + '!', 'gold');
+      try { const nm = JSON.parse(gift.text).name; if (nm) { G.renameWorld(entry.id, String(nm).slice(0, 32)); entry.name = String(nm).slice(0, 32); } } catch (e) { /* keep the name */ }
     } else
     if (mine && (!here || (+mine.last || 0) > (entry.last || 0) + 2000)) pick = mine;
     else if (!here) {
@@ -3380,7 +3387,7 @@ G.continueSaved = async (id) => {
   setTimeout(() => G.redrawSigns(), 1500);
   G.resume();
   Net.joinWorld(G.seed);
-};
+}
 
 /* put back blocks that are known to be wrong (from Cloud.fixList), again whenever they come back
    (for example from a friend's game that still has them wrong) */
