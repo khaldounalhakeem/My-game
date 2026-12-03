@@ -31,36 +31,75 @@ const Cloud = {
     this.dev = deviceId();
     this.ready = true;
     await this.readPlayers();
-    // a device that doesn't know who's playing just asks the name (no list of names to pick from:
-    // nobody can pick someone else's name from a list)
-    // this device forgot who's playing (devices wipe what games keep): your account remembers the last
-    // name played here, so you just carry on as you
-    let last = '';
-    try { const snap = await this.col.doc('me').get(); if (snap.exists && typeof snap.data().name === 'string') last = Net.clean(snap.data().name); } catch (e) { last = ''; }
-    if (!last && this.players.length) last = this.players[0].name;
-    if (!knowsMe && last && !randomName(last)) {
-      let now = false; try { now = !!localStorage.getItem('blockrealm-nick'); } catch (e) { now = false; }
-      if (!now || randomName(Net.nick)) {
-        const box = document.querySelector('.copy-pick'); if (box && box.querySelector('.name-ask')) box.remove();
-        // brothers and sisters can share an account: if more than one plays here, check it's really them
-        const shared = this.players.filter(p => slugOf(p.name) !== slugOf(last)).length > 0;
-        if (!shared || await G.ui.confirmName(last)) { Net.setNick(last); if (G.ui.renderNameFace) G.ui.renderNameFace(); G.ui.message('Welcome back, ' + Net.nick + '!'); knowsMe = true; }
-        else { await G.ui.askName(true); knowsMe = true; }
-      } else knowsMe = true;
-    } else if (knowsMe && G.state === 'title' && !randomName(Net.nick) && this.players.some(p => slugOf(p.name) !== slugOf(Net.nick))) {
-      // this device remembers someone, but others play on this account too: one tap to check it's them
-      if (!(await G.ui.confirmName(Net.nick))) await G.ui.askName(true);
-    }
-    if (!knowsMe && G.state === 'title') await G.ui.askName(false);
-    this.rememberMe();
+    await this.readAccounts();
+    // which player is this? The device remembers the account it was last signed in to (until it
+    // forgets: then you type your name and you're back in your account)
+    let id = null; try { id = localStorage.getItem('blockrealm-acct'); } catch (e) { id = null; }
+    let oldNick = ''; try { oldNick = localStorage.getItem('blockrealm-nick') || ''; } catch (e) { oldNick = ''; }
+    let acct = this.accounts.find(a => a.id === id) || null;
+    if (!acct && oldNick && !randomName(oldNick)) acct = this.accounts.find(a => a.id === slugOf(oldNick)) || null;
+    if (!acct && this.accounts.length === 1 && !oldNick) acct = this.accounts[0]; // the only player here
+    if (!acct && oldNick && !randomName(oldNick) && !this.accounts.length) acct = await this.makeAccount(oldNick); // played before accounts
+    if (!acct) { const box = document.querySelector('.copy-pick'); if (box) box.remove(); acct = await G.ui.signIn(); }
+    if (acct) await this.useAccount(acct, oldNick);
     await this.pullList();
   },
 
-  /* the name you play under, kept in your account */
-  async rememberMe() {
-    if (!this.ready || typeof Net === 'undefined' || !Net.nick || randomName(Net.nick)) return;
-    if (this.meSaved === Net.nick) return;
-    try { await this.col.doc('me').set({ name: Net.nick, last: Date.now() }); this.meSaved = Net.nick; } catch (e) { /* offline: try next time */ }
+  /* ---------- player accounts: every player here has their own name, worlds and bots ----------
+     Names are unique on this account: typing your name takes you to your account; nobody else can
+     make one with the same name, and you can change yours any time (you keep everything). */
+  accounts: [],
+  async readAccounts() {
+    let list = null;
+    try { const snap = await this.col.doc('accounts').get(); if (snap.exists && Array.isArray(snap.data().list)) list = snap.data().list; } catch (e) { list = null; }
+    if (!list) {
+      // first time: everyone who already saved a world here gets an account under that name
+      list = [];
+      for (const p of this.players) if (!list.find(a => a.id === slugOf(p.name))) list.push({ id: slugOf(p.name), name: p.name, last: p.last || 0 });
+      try { const me = await this.col.doc('me').get(); if (me.exists && typeof me.data().name === 'string' && !randomName(me.data().name) && !list.find(a => a.id === slugOf(me.data().name))) list.push({ id: slugOf(me.data().name), name: me.data().name, last: me.data().last || 0 }); } catch (e) { /* none */ }
+      if (list.length) await this.saveAccounts(list);
+    }
+    this.accounts = list.filter(a => a && typeof a.id === 'string' && typeof a.name === 'string' && a.name);
+    return this.accounts;
+  },
+  async saveAccounts(list) { this.accounts = list || this.accounts; try { await this.col.doc('accounts').set({ list: this.accounts.slice(0, 40) }); } catch (e) { /* offline */ } },
+  findAccount(name) { const sl = slugOf(name); return this.accounts.find(a => slugOf(a.name) === sl || a.id === sl) || null; },
+  async makeAccount(name) {
+    name = Net.clean(name);
+    if (!name || this.findAccount(name)) return null;
+    let id = slugOf(name); for (let i = 2; this.accounts.find(a => a.id === id); i++) id = slugOf(name) + i;
+    const a = { id, name, made: Date.now(), last: Date.now() };
+    await this.readAccounts(); if (this.findAccount(name)) return this.findAccount(name);
+    await this.saveAccounts(this.accounts.concat([a]));
+    return a;
+  },
+  async useAccount(a, oldNick) {
+    G.acct = a.id; this.acct = a;
+    const sw = document.getElementById('switch-player'); if (sw) sw.hidden = false;
+    try { localStorage.setItem('blockrealm-acct', a.id); } catch (e) { /* no storage */ }
+    Net.setNick(a.name, true);
+    if (G.ui.renderNameFace) G.ui.renderNameFace();
+    if (G.claimOldWorlds) G.claimOldWorlds(a.id, oldNick);
+    a.last = Date.now(); this.saveAccounts();
+    if (G.afterAccount) G.afterAccount();
+  },
+  /* change your name: only to one nobody else here has */
+  async rename(name) {
+    name = Net.clean(name);
+    if (!this.acct || !name) return 'empty';
+    await this.readAccounts();
+    const other = this.findAccount(name);
+    if (other && other.id !== this.acct.id) return 'used';
+    const a = this.accounts.find(x => x.id === this.acct.id) || this.acct;
+    a.name = name; this.acct = a; await this.saveAccounts();
+    return 'ok';
+  },
+  /* someone else wants to play on this device */
+  async switchPlayer() {
+    if (!this.ready) return;
+    await this.readAccounts();
+    const a = await G.ui.signIn(true);
+    if (a) { if (G.state !== 'title' && G.save) G.save({ now: true }); await this.useAccount(a); this.pullList(); }
   },
   async readPlayers() {
     try {
@@ -86,7 +125,7 @@ const Cloud = {
     return out;
   },
 
-  me() { return slugOf(typeof Net !== 'undefined' ? Net.nick : ''); },
+  me() { return G.acct || slugOf(typeof Net !== 'undefined' ? Net.nick : ''); },
   mine(id) { return this.index.find(b => b.id === id && b.p === this.me()) || null; },
 
   /* worlds saved online that this device doesn't have join the list (they're only fetched when opened).
@@ -183,12 +222,12 @@ const Cloud = {
   async push(id) {
     if (!this.ready || this.pushing[id]) return;
     let text = null;
-    try { text = localStorage.getItem('blockrealm-world-' + id); } catch (e) { text = null; }
+    try { text = localStorage.getItem(G.worldKey(id)); } catch (e) { text = null; }
     if (!text && G.worldId === id && G.lastSaveText) text = G.lastSaveText; // storage refused it: still save online
     if (!text) return;
     this.pushing[id] = true;
     try {
-      const nick = (typeof Net !== 'undefined' && Net.nick) || 'Player', p = slugOf(nick);
+      const nick = (typeof Net !== 'undefined' && Net.nick) || 'Player', p = this.me();
       const entry = G.findWorld(id) || {}, last = entry.last || Date.now();
       const c = { id, p }, pre = this.prefix(c), parts = Math.ceil(text.length / CLOUD_CHUNK);
       for (let i = 0; i < parts; i++) await this.col.doc(pre + '_' + i).set({ d: text.slice(i * CLOUD_CHUNK, (i + 1) * CLOUD_CHUNK) });

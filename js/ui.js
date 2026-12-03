@@ -1285,6 +1285,56 @@ const UI = {
 
   /* the device forgot who's playing: pick your name from the players saved online. Resolves to a name, or null. */
   /* someone new opens the game: ask their name (it is only theirs, on this device and in their account) */
+  /* the name box on the title screen: changes your name (you keep your account and everything in it) */
+  async changeName(v) {
+    const n = Net.clean(v);
+    if (!n) { $('nick').value = Net.nick; return; }
+    if (!Cloud.acct) { Net.setNick(n); return; }
+    if (n === Net.nick) return;
+    const r = await Cloud.rename(n);
+    if (r === 'used') { $('nick').value = Net.nick; this.message('"' + n + '" is already used by someone else. Pick another name!', 'purple'); return; }
+    if (r === 'ok') { Net.setNick(n, true); this.message('Your name is now ' + n + '. You still have all your worlds.', 'gold'); }
+  },
+  /* who's playing: type your name to go to your account, or make a new one with a name nobody uses */
+  signIn(switching) {
+    return new Promise(done => {
+      document.querySelectorAll('.copy-pick').forEach(b => b.remove());
+      const box = document.createElement('div'); box.className = 'copy-pick';
+      const card = document.createElement('div'); card.className = 'copy-card';
+      const h = document.createElement('h3'), p = document.createElement('p');
+      const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 16; inp.autocomplete = 'off'; inp.spellcheck = false; inp.placeholder = 'Your name'; inp.className = 'name-ask';
+      const err = document.createElement('p'); err.className = 'name-err';
+      const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'btn mc gold';
+      const back = document.createElement('button'); back.type = 'button'; back.className = 'btn';
+      const close = a => { box.remove(); done(a); };
+      const ask = () => {
+        card.textContent = '';
+        h.textContent = switching ? 'Who\'s playing?' : 'Welcome to BlockRealm!';
+        p.textContent = 'Type your name. Played before? Type the same name and you go to your account. New here? Pick a name and your account is made.';
+        ok.textContent = 'Let\'s play!'; ok.onclick = go; back.textContent = 'Cancel'; back.onclick = () => close(null);
+        card.append(h, p, inp, err, ok); if (switching) card.append(back);
+        setTimeout(() => inp.focus(), 50);
+      };
+      const go = async () => {
+        const n = Net.clean(inp.value);
+        if (!n) { inp.focus(); return; }
+        await Cloud.readAccounts();
+        const a = Cloud.findAccount(n);
+        if (a) { G.sound.play('click'); close(a); this.message('Welcome back, ' + a.name + '!', 'gold'); return; }
+        // a new name: make sure it's not a typo before making a new account
+        card.textContent = '';
+        h.textContent = 'New player?';
+        p.textContent = 'Nobody here is called "' + n + '" yet. Make a new account called ' + n + '?' + (Cloud.accounts.length ? ' (If you played before, go back and type the name you always use.)' : '');
+        ok.textContent = 'Yes, make my account'; back.textContent = 'Back';
+        ok.onclick = async () => { const made = await Cloud.makeAccount(n); if (!made) { ask(); err.textContent = '"' + n + '" is already used. Pick another name!'; return; } G.sound.play('click'); close(made); this.message('Your account is ready, ' + made.name + '!', 'gold'); };
+        back.onclick = () => { ask(); err.textContent = ''; };
+        card.append(h, p, ok, back);
+      };
+      inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go(); });
+      ask();
+      box.appendChild(card); document.body.appendChild(box);
+    });
+  },
   /* more than one player on this account: "Are you Omar?" (one tap), or type your own name */
   confirmName(name) {
     return new Promise(done => {
@@ -1492,7 +1542,8 @@ const UI = {
     $('sens').addEventListener('input', () => { Input.sens = +$('sens').value; $('sens-val').textContent = (+$('sens').value).toFixed(1); });
     $('btn-wake').addEventListener('click', () => G.wake());
     $('btn-respawn').addEventListener('click', () => { $('menu-dead').hidden = true; G.respawnPlayer(); G.resume(); });
-    $('nick').addEventListener('change', () => Net.setNick($('nick').value));
+    $('nick').addEventListener('change', () => this.changeName($('nick').value));
+    $('switch-player').addEventListener('click', () => Cloud.switchPlayer());
     $('nick').addEventListener('keydown', e => e.stopPropagation());
     $('btn-inv-close').addEventListener('click', () => { this.closeInventory(); G.lock(); });
   },

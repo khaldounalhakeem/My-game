@@ -2,8 +2,11 @@
 /* Game setup, sky and day/night cycle, sounds, spawning, explosions, saving and the main loop. */
 
 const SAVE_KEY = 'blockrealm-save-v1'; // the old single save, moved into the world list on first start
-const WORLDS_KEY = 'blockrealm-worlds';
-const worldKey = id => 'blockrealm-world-' + id;
+const WORLDS_KEY = 'blockrealm-worlds'; // worlds on this device from before accounts
+// each player account keeps its own worlds on the device (brothers sharing a tablet never mix them up)
+const acctPre = () => (G.acct ? 'blockrealm-' + G.acct + '-' : 'blockrealm-');
+const worldsKey = () => (G.acct ? acctPre() + 'worlds' : WORLDS_KEY);
+const worldKey = id => acctPre() + 'world-' + id;
 const DAY_LENGTH = 600; // seconds for a full day
 
 const G = {
@@ -3434,10 +3437,32 @@ G.save = (opts) => {
 
 /* ---------- your worlds: every seed you played is kept, with the name you gave it ---------- */
 G.worldList = () => {
-  try { const l = JSON.parse(localStorage.getItem(WORLDS_KEY)); return Array.isArray(l) ? l.filter(w => w && w.id) : []; } catch (e) { return []; }
+  try { const l = JSON.parse(localStorage.getItem(worldsKey())); return Array.isArray(l) ? l.filter(w => w && w.id) : []; } catch (e) { return []; }
 };
+G.worldKey = id => worldKey(id);
+/* the worlds this device had before accounts belong to the player who used it then: the first time
+   they sign in here, those worlds move into their account (nobody else gets them) */
+G.claimOldWorlds = (acct, oldNick) => {
+  let owner = null, list = [];
+  try { owner = localStorage.getItem('blockrealm-old-worlds-owner'); list = JSON.parse(localStorage.getItem(WORLDS_KEY) || '[]'); } catch (e) { return; }
+  if (owner || !Array.isArray(list) || !list.length) return;
+  const slug = n => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (oldNick && !/^Player\d{3}$/.test(oldNick) && slug(oldNick) !== acct) return; // they belong to someone else
+  try {
+    const mine = G.worldList();
+    for (const w of list) {
+      if (!w || !w.id || mine.find(x => x.id === w.id)) continue;
+      const t = localStorage.getItem('blockrealm-world-' + w.id);
+      if (t) localStorage.setItem(worldKey(w.id), t);
+      mine.push(w);
+    }
+    writeWorldList(mine.sort((a, b) => (b.last || 0) - (a.last || 0)));
+    localStorage.setItem('blockrealm-old-worlds-owner', acct);
+  } catch (e) { /* storage full: they're online anyway */ }
+};
+G.afterAccount = () => { refreshContinue(); const recent = G.worldList()[0]; if (G.state === 'title' && G.previewWorld) G.previewWorld(recent ? String(recent.seed) : null); };
 G.writeWorldList = list => writeWorldList(list);
-function writeWorldList(list) { try { localStorage.setItem(WORLDS_KEY, JSON.stringify(list)); } catch (e) { /* storage unavailable */ } }
+function writeWorldList(list) { try { localStorage.setItem(worldsKey(), JSON.stringify(list)); } catch (e) { /* storage unavailable */ } }
 G.findWorld = seed => G.worldList().find(w => w.id === String(seed));
 G.saveKey = () => worldKey(G.worldId);
 G.deleteWorld = id => {

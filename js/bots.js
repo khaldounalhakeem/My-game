@@ -90,8 +90,10 @@ const Chat = {
 /* ---------- the bots ---------- */
 const Bots = {
   sample: null, busy: false, lastAsk: 0, noClaude: false,
-  storeKey() { return 'blockrealm-bots-' + (G.seed !== undefined ? G.seed : 'x') + '-' + (Net.nick || ''); },
-  names() { try { const a = JSON.parse(localStorage.getItem(this.storeKey()) || '[]'); return Array.isArray(a) ? a.filter(n => typeof n === 'string').slice(0, BOT_MAX) : []; } catch (e) { return this.mem || []; } },
+  /* whose bots: the player account (or, without accounts, the name) */
+  who() { return G.acct || Net.nick || ''; },
+  storeKey(old) { return 'blockrealm-bots-' + (G.seed !== undefined ? G.seed : 'x') + '-' + (old ? Net.nick || '' : this.who()); },
+  names() { try { const a = JSON.parse(localStorage.getItem(this.storeKey()) || localStorage.getItem(this.storeKey(true)) || '[]'); return Array.isArray(a) ? a.filter(n => typeof n === 'string').slice(0, BOT_MAX) : []; } catch (e) { return this.mem || []; } },
   setNames(a) { this.mem = a; try { localStorage.setItem(this.storeKey(), JSON.stringify(a)); } catch (e) { /* no storage */ } },
   mine() { return G.mobs.filter(m => m.type === 'bot' && !m.remoteCtl && !m.removed); },
   all() { return G.mobs.filter(m => m.type === 'bot' && !m.removed && !m.dead); },
@@ -138,7 +140,7 @@ const Bots = {
     this.checkT = 1;
     // Nabil asked for five bot friends in his world: they arrive once, by themselves, for whoever plays
     // there (his brother gets his own five, with other names, so they never mix up)
-    const nick = Net.nick || '', me = nick.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const nick = Net.nick || '', me = String(this.who()).toLowerCase().replace(/[^a-z0-9]/g, '');
     if (!this.gaveFirst && G.seed === 1310457622 && nick && !/^Player\d{3}$/.test(nick) && Date.now() - (G.playSince || 0) > 8000) {
       this.gaveFirst = true;
       const fk = 'blockrealm-bots-first-' + G.seed + (me === 'nabil' ? '' : '-' + me);
@@ -1793,11 +1795,11 @@ const Bots = {
     return r.task === 'mine' ? 'I\'m ' + where + ', looking for ' + r.res + ' (' + Math.max(0, r.left) + ' more to find).' : r.task === 'return' ? 'I\'m on my way back, ' + where + '.' : r.task === 'portal' ? 'I\'m walking to the Nether portal.' : 'I\'m ' + where + ', waiting for you.';
   },
   /* the bags of all bots, kept in the browser so things given to a bot stay with it */
-  dataKey() { return 'blockrealm-botdata-' + (G.seed !== undefined ? G.seed : 'x') + '-' + (Net.nick || ''); },
+  dataKey(old) { return 'blockrealm-botdata-' + (G.seed !== undefined ? G.seed : 'x') + '-' + (old ? Net.nick || '' : this.who()); },
   loadData() {
     const key = this.dataKey(); if (this.dataFor === key) return;
     this.dataFor = key; this.bags = {}; this.away = {};
-    let o = null; try { o = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { o = null; }
+    let o = null; try { o = JSON.parse(localStorage.getItem(key) || localStorage.getItem(this.dataKey(true)) || 'null'); } catch (e) { o = null; }
     if (!o && this.saved) o = this.saved;
     if (!o || typeof o !== 'object') return;
     const toBag = x => { const bag = {}, special = []; if (x && x.bag) for (const [k, n] of Object.entries(x.bag)) if (ID[k] !== undefined && n > 0) bag[ID[k]] = Math.min(99999, n | 0); if (x && Array.isArray(x.sp)) for (const s of x.sp.slice(0, 64)) if (s && ID[s.k] !== undefined) special.push({ id: ID[s.k], count: Math.max(1, s.c | 0), e: s.e ? cleanEnch(s.e) : undefined, n: s.n ? cleanName(s.n) : undefined }); return { bag, special }; };
@@ -1806,12 +1808,12 @@ const Bots = {
   },
   /* the bots' names, bags and trips, kept inside the world save as well (so they come back from your
      account even when this device forgets everything) */
-  exportData() { this.saveData(); return { names: this.names(), bags: this.dataObj().bags, away: this.away || {}, first: !!(this.firstDone || this.names().length), who: Net.nick || '' }; },
+  exportData() { this.saveData(); return { names: this.names(), bags: this.dataObj().bags, away: this.away || {}, first: !!(this.firstDone || this.names().length), who: this.who() }; },
   importData(o) {
     this.gaveFirst = false; this.firstDone = false;
     // only your own bots: a copy of someone else's world doesn't hand you their bots and their things
     const slug = n => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!o || typeof o !== 'object' || (o.who && slug(o.who) !== slug(Net.nick))) return;
+    if (!o || typeof o !== 'object' || (o.who && slug(o.who) !== slug(this.who()) && slug(o.who) !== slug(Net.nick))) return;
     if (o.first) this.firstDone = true;
     let has = false;
     try { has = !!localStorage.getItem(this.storeKey()); } catch (e) { has = false; }
@@ -1980,7 +1982,7 @@ const Bots = {
     return null;
   },
   /* things worth remembering between games (never anything personal) */
-  memKey() { return 'blockrealm-botmem-' + G.seed + '-' + (Net.nick || ''); },
+  memKey() { return 'blockrealm-botmem-' + G.seed + '-' + this.who(); },
   memory() { try { const a = JSON.parse(localStorage.getItem(this.memKey()) || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string').slice(-15) : []; } catch (e) { return []; } },
   remember(fact) {
     fact = String(fact).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120);

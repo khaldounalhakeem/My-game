@@ -1,5 +1,5 @@
 'use strict';
-const VERSION_TAG = 'v134 claude';
+const VERSION_TAG = 'v135 claude';
 /* Multiplayer: everyone who has this page open shares one claude.ai "room". Each player's
    presence says which world (seed) they are in, where they stand, and their latest block
    changes; players in the same world see each other. Without the room the game is single-player. */
@@ -314,12 +314,11 @@ const Net = {
 
   clean(s) { return String(s || '').replace(/[^\w .-]/g, '').trim().slice(0, 16); },
 
-  setNick(v) {
+  setNick(v, fromAccount) {
     const n = this.clean(v);
     if (!n) { $('nick').value = this.nick; return; }
     this.nick = n; $('nick').value = n;
     try { localStorage.setItem('blockrealm-nick', n); } catch (e) { /* no storage */ }
-    if (typeof Cloud !== 'undefined' && Cloud.ready) Cloud.rememberMe();
     this.announce();
   },
 
