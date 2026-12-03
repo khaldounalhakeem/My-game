@@ -229,16 +229,23 @@ const Bots = {
     const smart = this.claudeReady();
     const clear = steps.length > 0 && steps.every(Boolean) && !question;
     steps = steps.filter(st => !st || st.c !== 'note');
+    // "mine 10 diamonds and give them to me": one job, and they come back with it by themselves
+    for (let i = 0; i + 1 < steps.length; i++) { const a = steps[i], g = steps[i + 1]; if (a && g && g.c === 'give' && !(g.items && g.items.length) && ['mine', 'hunt', 'craft'].includes(a.c)) { if (a.c === 'craft') a.give = true; else a.bring = true; steps.splice(i + 1, 1); i--; } }
+    const job = steps.some(st => st && ['mine', 'hunt', 'build', 'goto', 'craft', 'stairs'].includes(st.c));
+    const giveSome = steps.length === 1 && steps[0] && steps[0].c === 'give' && steps[0].items && steps[0].items.length;
+    // several bots on one job with a number ("everyone get 10 diamonds"): the number is shared out between them
+    const crew = (job || giveSome) && !named && !everyone && who.length ? 1 : who.length + awayWho.length;
+    const share = (list, i) => crew < 2 ? list : list.map(st => !st || !(st.c === 'mine' || st.c === 'hunt') || !st.n ? st : st.n >= crew ? Object.assign({}, st, { n: Math.floor(st.n / crew) + (i < st.n % crew ? 1 : 0) }) : i < st.n ? Object.assign({}, st, { n: 1 }) : 'skip').filter(st => st !== 'skip');
     // bots that are away (mining far off, in the Nether...) answer from where they are
     if (awayWho.length) {
       const st = steps.filter(Boolean);
-      for (const n of awayWho) this.awayOrder(n, st, from, text, smart && !clear);
+      awayWho.forEach((n, j) => { const mine = share(st, who.length + j); if (mine.length || !st.length) this.awayOrder(n, mine, from, text, smart && !clear); });
       if (!who.length || (named && !bots.some(m => low.includes(' ' + m.customName.toLowerCase() + ' ')))) return;
     }
     if (!who.length) return;
     // a job (get, hunt, build, craft, go somewhere) asked of nobody in particular: one bot does it, or Claude shares it out
-    const job = steps.some(st => st && ['mine', 'hunt', 'build', 'goto', 'craft'].includes(st.c));
-    const giveSome = steps.length === 1 && steps[0] && steps[0].c === 'give' && steps[0].items && steps[0].items.length;
+    // "give me 10 steak": everyone who has some chips in until there's enough (and someone hunts for the rest)
+    if (giveSome && clear && steps[0].items.some(it => it.n > 0) && (!named || everyone || who.length > 1)) { this.shareGive(who, steps[0], from, everyone || who.length > 1); return; }
     if ((job || giveSome) && !named && !everyone) {
       if (smart && job && (steps.length > 1 || / (someone|somebody|anyone|who can|help) /.test(low))) { this.chatter(text, from, null); return; }
       const sp = from.ent || G.player, now = Date.now();
@@ -252,12 +259,40 @@ const Bots = {
     // plain short orders happen right away; anything else is worked out by Claude
     if (clear && (!smart || rest.trim().split(' ').length <= 7 + 4 * (Math.max(1, steps.length) - 1))) {
       if (!steps.length) return;
-      who.forEach((m, i) => this.doPlan(m, steps, from, i === 0));
+      who.forEach((m, i) => this.doPlan(m, share(steps, i), from, i === 0 || crew > 1));
       return;
     }
-    if (!smart && steps.some(Boolean) && !question) { who.forEach((m, i) => this.doPlan(m, steps.filter(Boolean), from, i === 0)); return; }
+    if (!smart && steps.some(Boolean) && !question) { who.forEach((m, i) => this.doPlan(m, share(steps.filter(Boolean), i), from, i === 0 || crew > 1)); return; }
     this.chatter(text, from, named ? who : null);
   },
+  /* hand over a number of things from several bots: each gives what it has until there's enough */
+  shareGive(who, st, from, all) {
+    const sp = from.ent || G.player, plan = new Map(), short = [];
+    const add = (m, it) => { if (!plan.has(m)) plan.set(m, []); plan.get(m).push(it); };
+    for (const it of st.items) {
+      const cnt = m => this.groupIds(it.key).reduce((c, id) => c + this.count(m.bb || { bag: {} }, id), 0);
+      const has = who.filter(m => cnt(m) > 0).sort((a, c) => cnt(c) - cnt(a) || a.pos.distanceTo(sp.pos) - c.pos.distanceTo(sp.pos));
+      if (!it.n) { for (const m of all ? has : has.slice(0, 1)) add(m, { key: it.key, n: 0 }); if (!has.length) short.push({ key: it.key, n: 0, have: 0 }); continue; }
+      let left = it.n;
+      for (const m of has) { if (left <= 0) break; const k = Math.min(left, cnt(m)); add(m, { key: it.key, n: k }); left -= k; }
+      if (left > 0) short.push({ key: it.key, n: left, have: it.n - left });
+    }
+    let first = true;
+    for (const [m, items] of plan) { this.doPlan(m, [{ c: 'give', lead: st.lead, items }], from, first); first = false; }
+    for (const s of short) {
+      const name = this.keyText(s.key, s.n || 2), meat = this.MEAT[s.key];
+      const free = who.filter(m => !plan.has(m) && !(m.bb && m.bb.trip)).sort((a, c) => a.pos.distanceTo(sp.pos) - c.pos.distanceTo(sp.pos))[0] || who.find(m => !(m.bb && m.bb.trip)) || who[0];
+      if (!free) continue;
+      if (meat && s.n) {
+        // food: go and get the rest (and cook it)
+        this.say(free, (s.have ? 'That\'s all we had. ' : 'None of us has any. ') + 'I\'ll go hunt for ' + s.n + ' more!');
+        const after = plan.get(free); plan.delete(free);
+        this.doPlan(free, [...(after ? [{ c: 'give', lead: st.lead, items: after }] : []), { c: 'hunt', types: [meat[0]], label: meat[2], n: s.n, meat: meat[1], cook: meat[1] !== s.key ? s.key : null, quiet: true }], from, false);
+      } else this.say(free, s.have ? 'We only had ' + this.keyText(s.key, s.have) + ', sorry!' : 'None of us has ' + this.keyText(s.key, 0) + '.' + (BOT_RARE.test(s.key.replace(/_/g, ' ')) || this.findResource(' ' + s.key.replace(/_/g, ' ') + ' ') ? ' Want us to go get some?' : ''));
+    }
+  },
+  /* food you can hunt for: [animal, raw meat, what to call it] */
+  MEAT: { steak: ['cow', 'beef', 'beef'], beef: ['cow', 'beef', 'beef'], cooked_porkchop: ['pig', 'porkchop', 'pork'], porkchop: ['pig', 'porkchop', 'pork'], cooked_chicken: ['chicken', 'chicken', 'chicken'], chicken: ['chicken', 'chicken', 'chicken'], cooked_mutton: ['sheep', 'mutton', 'wool'], mutton: ['sheep', 'mutton', 'wool'] },
   claudeReady() { return !!this.sample && !this.noClaude && Date.now() > (this.waitUntil || 0); },
   /* a list of things to do, one after the other */
   doPlan(m, steps, from, first) {
@@ -279,6 +314,8 @@ const Bots = {
     if (has(/ (stop|stay|wait|freeze|sit|halt|don t move|stand still) /)) return { c: 'stay' };
     if (has(/ (dance|party) /)) return { c: 'dance' };
     if (has(/ jump /)) return { c: 'jump' };
+    // stuck down a cave: "build me stairs to go up", "dig a way out"
+    if (has(/ (stairs|staircase|steps|way up|way out|get me out|get us out|dig up|dig me up|i m stuck|im stuck|tunnel up) /) && !has(/ (craft|down|downstairs) /) && !this.findItems(low).some(it => /_stairs$/.test(it.key))) return { c: 'stairs' };
     if (has(/ use (the |a |your |my )?(smithing table|crafting table|furnace|table) /) && !has(/ (craft|make|smith|upgrade|smelt|cook|forge|create|turn) /)) return { c: 'note' };
     // crafting: "craft a diamond pickaxe", "make a netherite pickaxe", "smelt the debris"
     if (has(/ (craft|make|smith|upgrade|smelt|cook|forge|create|turn) /) && !this.buildWhat(low)) {
@@ -399,7 +436,12 @@ const Bots = {
     const busy = { timer: b.timer, block: b.block };
     const keepJob = () => { b.timer = busy.timer; b.block = busy.block; };
     if (cmd.c === 'bag' || cmd.c === 'jump' || cmd.c === 'note') { if (cmd.c === 'jump') b.jumps = 3; if (cmd.c === 'bag') { const g = this.gear(m); this.say(m, (this.bagCount(b) ? 'I have ' + this.bagText(b) + '.' : 'My pockets are empty.') + ' I\'m using ' + this.itemText(g.pick, 1) + ' and ' + this.itemText(g.sword, 1) + '.'); } if (b.queue && b.queue.length && !['mine', 'build', 'craft', 'attack', 'give', 'goto', 'portal', 'return'].includes(b.mode)) this.finish(m, b.mode); return; }
-    b.timer = 0; b.block = null; b.stuckT = 0; b.followBest = Infinity; b.followStuck = 0;
+    b.timer = 0; b.block = null; b.stuckT = 0; b.followBest = Infinity; b.followStuck = 0; b.meat = null;
+    // deep in a mine with something to hand over: walk back out the way it came first
+    const backFirst = () => {
+      const Lb = this.leader(b);
+      if (b.crumbs && b.crumbs.length > 1 && Lb && Lb.pos && (Math.hypot(Lb.pos.x - m.pos.x, Lb.pos.z - m.pos.z) > 14 || m.pos.y < Lb.pos.y - 4)) { b.mode = 'return'; b.path = b.crumbs.slice().reverse(); b.crumbs = null; b.bestD = Infinity; b.lostT = 0; b.wantGive = true; b.trip = null; }
+    };
     switch (cmd.c) {
       case 'stay': b.mode = 'stay'; ok(['Okay, I\'ll stay here.', 'Staying!', 'Not moving!'][Math.random() * 3 | 0]); break;
       case 'follow': {
@@ -449,10 +491,10 @@ const Bots = {
         if (cmd.items && cmd.items.length) {
           const have = cmd.items.filter(it => this.groupIds(it.key).some(id => this.count(b, id) > 0));
           if (!have.length) { keepJob(); this.say(m, 'I don\'t have ' + cmd.items.map(it => this.keyText(it.key, 0)).join(' or ') + '.' + (this.bagCount(b) ? ' I have ' + this.bagText(b) + '.' : '')); break; }
-          b.giveItems = have; b.mode = 'give'; ok('Here you go!'); break;
+          b.giveItems = have; b.mode = 'give'; backFirst(); ok(b.mode === 'return' ? 'Coming! I\'ll bring ' + (have.length > 1 ? 'them' : 'it') + '.' : 'Here you go!'); break;
         }
         b.giveItems = null;
-        if (this.bagCount(b)) { b.mode = 'give'; ok('Here you go!'); } else { keepJob(); this.say(m, 'I don\'t have anything yet. Ask me to get something, or throw me things!'); }
+        if (this.bagCount(b)) { b.mode = 'give'; backFirst(); ok(b.mode === 'return' ? 'Coming back with everything!' : 'Here you go!'); } else { keepJob(); this.say(m, 'I don\'t have anything yet. Ask me to get something, or throw me things!'); }
         break;
       }
       case 'bag': { const g = this.gear(m); this.say(m, (this.bagCount(b) ? 'I have ' + this.bagText(b) + '.' : 'My pockets are empty.') + ' I\'m using ' + this.itemText(g.pick, 1) + ' and ' + this.itemText(g.sword, 1) + '.'); break; }
@@ -476,7 +518,8 @@ const Bots = {
       case 'hunt': {
         b.mode = 'attack'; b.prey = { types: cmd.types, hunt: true }; b.lead = lead; b.target = null; b.hadTarget = false; b.loot = null; b.timer = 90; b.skipMobs = null; b.bestD = Infinity; b.lostT = 0;
         b.kills = 0; b.want = cmd.n || 3; b.huntLabel = cmd.label;
-        ok(cmd.label === 'food' ? 'I\'ll go hunt for some food!' : 'Okay, getting ' + cmd.label + '!');
+        if (cmd.meat && ID[cmd.meat] !== undefined) { b.meat = cmd.meat; b.meatN = cmd.n || 3; b.cook = cmd.cook && ID[cmd.cook] !== undefined ? cmd.cook : null; b.want = 99; }
+        if (!cmd.quiet) ok(cmd.label === 'food' ? 'I\'ll go hunt for some food!' : 'Okay, getting ' + cmd.label + '!');
         break;
       }
       case 'goto': {
@@ -484,6 +527,19 @@ const Bots = {
         if (d > 400) { this.say(m, pl.label[0].toUpperCase() + pl.label.slice(1) + ' is too far away to walk to!'); this.finish(m); return; }
         b.mode = 'goto'; b.dest = pl; b.lead = lead; b.timer = 20 + d / 2.5; b.bestD = Infinity; b.lostT = 0;
         ok('Let\'s go to ' + pl.label + '! Follow me!');
+        break;
+      }
+      case 'stairs': {
+        const L = lead.ent || G.player;
+        // one bot digs, the others come along behind
+        const other = this.mine().find(o => o !== m && !o.dead && o.bb && o.bb.mode === 'stairs');
+        if (other) { b.mode = 'follow'; b.lead = lead; ok(other.customName + ' is digging the stairs. I\'ll come up with you!'); break; }
+        const yaw = L.yaw !== undefined ? L.yaw : L.remote && L.remote.yaw !== undefined ? L.remote.yaw : 0, x = Math.floor(L.pos.x), y = Math.floor(L.pos.y + 0.01), z = Math.floor(L.pos.z);
+        if (this.skyAbove(x, y, z)) { this.say(m, 'You can already see the sky from there! Just walk up.'); this.finish(m); break; }
+        const st = this.stairsPlan(x, y, z, yaw);
+        if (!st) { this.say(m, 'I can\'t dig a safe way up from here (water or lava, or someone built above us). Let\'s try another spot!'); this.finish(m); break; }
+        b.mode = 'stairs'; b.lead = lead; b.stairs = st; b.timer = 900; b.digT = 0; b.bestD = Infinity; b.lostT = 0;
+        ok(['Okay! I\'ll dig stairs up to the surface. Follow me!', 'Stairs coming up! Stay right behind me.', 'On it! Digging a way up, ' + st.steps + ' steps.'][Math.random() * 3 | 0]);
         break;
       }
       case 'build': {
@@ -844,7 +900,7 @@ const Bots = {
               if (d < bd) { bd = d; t = o; }
             }
           }
-          if (p.hunt && t && b.kills >= b.want) t = null;
+          if (p.hunt && t && (b.meat ? this.count(b, ID[b.meat]) + (b.cook ? this.count(b, ID[b.cook]) : 0) >= b.meatN : b.kills >= b.want)) t = null;
           if (b.hadTarget && !t) {
             if (p.hunt) { this.say(m, this.bagCount(b) ? 'Got ' + this.bagText(b) + '! Bringing it to you.' : 'Done hunting!'); if (this.bagCount(b) && !(b.queue && b.queue.length)) { b.mode = 'give'; return out; } this.finish(m); return out; }
             this.say(m, ['Got it!', 'Done! That was easy.', 'All clear!'][Math.random() * 3 | 0]); this.finish(m); return out;
@@ -913,6 +969,11 @@ const Bots = {
         return this.walkTo(m, cx, t.y + 1, cz, dt, 0.3);
       }
       case 'give': {
+        if (b.meat) {
+          const raw = ID[b.meat], ck = b.cook ? ID[b.cook] : null, n = Math.min(b.meatN, this.count(b, raw));
+          if (ck !== null && n > 0) { this.take(b, raw, n); this.addItem(m, ck, n); this.say(m, 'I cooked ' + this.itemText(ck, n) + ' on my campfire!'); }
+          b.giveItems = [{ key: b.cook || b.meat, n: b.meatN }]; b.meat = null;
+        }
         const Lg = L || G.player, d = Lg.pos.distanceTo(m.pos);
         if (d > 2.6) return this.walkTo(m, Lg.pos.x, Lg.pos.y, Lg.pos.z, dt, 1.5);
         m.yaw = Math.atan2(Lg.pos.x - m.pos.x, Lg.pos.z - m.pos.z);
@@ -1003,6 +1064,63 @@ const Bots = {
         const ux = (c[0] - m.pos.x) / (d || 1), uz = (c[2] - m.pos.z) / (d || 1);
         m.yaw = Math.atan2(ux, uz);
         return { x: ux, z: uz, speed: m.pos.y < (L && L.pos ? L.pos.y : m.pos.y) - 3 ? 3.6 : 4.3, jump: c[1] > m.pos.y + 0.6 && d < 1.6 };
+      }
+      case 'stairs': {
+        const S = b.stairs, W = G.world;
+        if (!S || b.timer <= 0) { this.say(m, 'I couldn\'t finish the stairs, sorry!'); b.stairs = null; this.finish(m); return out; }
+        const k = S.k, px = S.x + S.ax * (k - 1) + 0.5, pz = S.z + S.az * (k - 1) + 0.5, py = S.y + k - 1;
+        const cx = S.x + S.ax * k + 0.5, cz = S.z + S.az * k + 0.5, fy = S.y + k;
+        // where it is along the stairs: on the step it digs from, or moving up onto the next one
+        const along = (m.pos.x - px) * S.ax + (m.pos.z - pz) * S.az, sideOff = (m.pos.x - px) * -S.az + (m.pos.z - pz) * S.ax;
+        const onTrack = along > -0.9 && along < 1.4 && Math.abs(sideOff) < 0.9 && m.pos.y > py - 0.7 && m.pos.y < fy + 0.6;
+        if (!onTrack) {
+          // walk over to the stairs (and hop there if it can't get through)
+          const dd = Math.hypot(px - m.pos.x, pz - m.pos.z) + Math.abs(py - m.pos.y);
+          if (dd < (b.bestD || Infinity) - 0.3) { b.bestD = dd; b.lostT = 0; } else if ((b.lostT = (b.lostT || 0) + dt) > 5) { b.lostT = 0; b.bestD = Infinity; if (!this.hopNear(m, px, pz, py)) { m.pos.set(px, py, pz); m.vel.set(0, 0, 0); } }
+          const w = this.walkTo(m, px, py, pz, dt, 0.15);
+          if (py > m.pos.y + 0.5 && Math.hypot(px - m.pos.x, pz - m.pos.z) < 1.8 && m.onGround) w.jump = true;
+          return w;
+        }
+        b.bestD = Infinity; b.lostT = 0;
+        m.yaw = Math.atan2(S.ax, S.az);
+        // made it up onto the new step: out in the open, or on to the next one
+        if (along > 0.55 && m.pos.y >= fy - 0.05) {
+          if (this.skyAbove(Math.floor(cx), fy, Math.floor(cz))) { b.stairs = null; this.say(m, ['We\'re out! Come on up!', 'The stairs are done! I can see the sky!', 'Made it to the top! Follow the stairs up.'][Math.random() * 3 | 0]); this.finish(m, 'stay'); b.mode = 'stay'; setTimeout(() => { if (b.mode === 'stay' && !b.stairs) this.finish(m); }, 15000); return out; }
+          S.k++; b.digT = 0; return out;
+        }
+        // dig out the next step, like a player would (one block at a time)
+        for (const [qx, qy, qz] of this.stairCells(S, k)) {
+          const id = W.getBlock(qx, qy, qz), d = DEFS[id];
+          if (!d || !d.solid) continue;
+          if (!this.safeToDig(qx, qy, qz) || d.hardness >= 50 || d.hardness < 0) {
+            // water, lava or a build in the way: turn and dig up another way from here
+            const again = this.stairsPlan(Math.floor(px), py, Math.floor(pz), Math.atan2(-S.az, -S.ax));
+            if (again && !(again.ax === S.ax && again.az === S.az)) { b.stairs = again; this.say(m, 'Something\'s in the way. I\'ll go up another way!'); }
+            else { b.stairs = null; this.say(m, 'I can\'t dig any further here, it\'s not safe!'); this.finish(m); }
+            return out;
+          }
+          b.digT = (b.digT || 0) + dt;
+          if (Math.random() < dt * 6) { m.swingT = 0.3; G.particles.burst(qx + 0.5, qy + 0.5, qz + 0.5, [0x888888, 0x666666], 2, 1, 0.08); }
+          if (b.digT >= this.mineTime(m, id) * 0.75) { b.digT = 0; this.breakFor(m, qx, qy, qz, true); }
+          return out;
+        }
+        // a hole or water under the next step: put a block there to stand on
+        const flx = Math.floor(cx), flz = Math.floor(cz), fl = W.getBlock(flx, fy - 1, flz);
+        if (!DEFS[fl] || !DEFS[fl].solid || DEFS[fl].liquid) {
+          const blk = this.count(b, ID.cobblestone) ? ID.cobblestone : this.count(b, ID.dirt) ? ID.dirt : ID.cobblestone;
+          this.take(b, blk, 1); W.setBlock(flx, fy - 1, flz, blk); m.swingT = 0.3;
+          G.sound.play('place', new THREE.Vector3(flx + 0.5, fy - 0.5, flz + 0.5), blk);
+          return out;
+        }
+        // a torch now and then so it's not dark
+        if (k % 6 === 0 && S.litK !== k && ID.torch !== undefined) {
+          S.litK = k;
+          const tx = Math.floor(px) - S.az, tz = Math.floor(pz) + S.ax, tid = W.getBlock(tx, py + 1, tz);
+          if (DEFS[tid] && DEFS[tid].solid && this.safeToDig(tx, py + 1, tz) && DEFS[tid].hardness < 50) { W.setBlock(tx, py + 1, tz, ID.torch); G.sound.play('place', new THREE.Vector3(tx + 0.5, py + 1.5, tz + 0.5), ID.torch); m.swingT = 0.3; return out; }
+        }
+        // step up: walk onto the next step and jump
+        const ux = cx - m.pos.x, uz = cz - m.pos.z, ul = Math.hypot(ux, uz) || 1;
+        return { x: ux / ul, z: uz / ul, speed: 2.8, jump: m.onGround && m.pos.y < fy - 0.3 && along > -0.2 };
       }
       case 'build': {
         const pl = b.plan;
@@ -1369,6 +1487,45 @@ const Bots = {
   },
 
   /* ---------- trips: digging down and along a tunnel, or walking around, until it finds them ---------- */
+  /* nothing but air (or plants) all the way up: out under the sky */
+  skyAbove(x, y, z) {
+    const W = G.world;
+    for (let yy = y; yy < Math.min(WH, y + 140); yy++) { const d = DEFS[W.getBlock(x, yy, z)]; if (d && (d.solid || d.liquid)) return false; }
+    return true;
+  },
+  /* the blocks to clear for step k of a staircase going up (k-1 is where you jump from) */
+  stairCells(S, k) {
+    const cx = S.x + S.ax * k, cz = S.z + S.az * k, fy = S.y + k;
+    return [[cx - S.ax, fy + 1, cz - S.az], [cx, fy, cz], [cx, fy + 1, cz], [cx, fy + 2, cz]];
+  },
+  /* the cheapest safe way up from a spot: tries the way you look first, then the other three */
+  stairsPlan(x, y, z, yaw) {
+    const W = G.world, f = Math.round(Math.atan2(-Math.sin(yaw), -Math.cos(yaw)) / (Math.PI / 2));
+    let best = null;
+    for (let r = 0; r < 4; r++) {
+      const a = (f + [0, 1, -1, 2][r]) * Math.PI / 2, S = { x, y, z, ax: Math.round(Math.sin(a)), az: Math.round(Math.cos(a)), k: 1 };
+      let cost = 0, ok = false, k = 1;
+      for (; k <= 120 && y + k < WH - 3; k++) {
+        const cx = x + S.ax * k, cz = z + S.az * k, fy = y + k;
+        if (!W.isLoaded(cx, cz)) break;
+        const fl = W.getBlock(cx, fy - 1, cz);
+        if (fl === ID.lava || (DEFS[fl] && DEFS[fl].liquid && !DEFS[fl].solid && W.getBlock(cx, fy, cz) && DEFS[W.getBlock(cx, fy, cz)].liquid)) break;
+        let bad = false;
+        for (const [qx, qy, qz] of this.stairCells(S, k)) {
+          const id = W.getBlock(qx, qy, qz), d = DEFS[id];
+          if (!d || !d.solid) { if (d && d.liquid) bad = true; if (bad) break; continue; }
+          if (!this.safeToDig(qx, qy, qz) || d.hardness >= 50 || d.hardness < 0) { bad = true; break; }
+          cost++;
+        }
+        if (bad) break;
+        if (this.skyAbove(cx, fy, cz)) { ok = true; break; }
+      }
+      if (!ok) continue;
+      cost += k; if (r === 0) cost *= 0.8;
+      if (!best || cost < best.cost) best = Object.assign(S, { cost, steps: k });
+    }
+    return best;
+  },
   safeToDig(x, y, z) {
     const W = G.world;
     for (const [ox, oy, oz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) { const id = W.getBlock(x + ox, y + oy, z + oz); if (id === ID.lava || (DEFS[id] && DEFS[id].liquid && oy === 1)) return false; }
@@ -1721,7 +1878,7 @@ const Bots = {
         + this.context(from) + '\n\n'
         + 'PERSONALITIES: ' + bots.map(m => m.customName + ' ' + (BOT_PERSONALITY[m.customName] || 'friendly and curious')).join('; ') + '.\n'
         + 'RULES: Talk like a friendly gamer kid: short, simple words, at most 25 words per reply, no emojis. Keep everything kind and kid-friendly. Never ask for or remember personal information (real names, age, address, school, phone, photos). If asked whether you are real, say you are AI bot friends in the game. Use what you know about the surroundings to give smart, specific answers and Minecraft tips (crafting, where to find things, staying safe). Be honest: if there is none of something nearby, say so and suggest something.\n'
-        + 'ACTIONS a bot can do (a plan is a list of steps, done in order): follow (who; also "come back" for a bot that is away - it walks back, never teleports), stay, wander, guard (who), attack (target: a mob type, "monsters", or a player name - only when asked), hunt (target: beef, pork, chicken, wool or food; count), mine (target: wood, stone, dirt, sand, gravel, clay, coal, iron, gold, diamonds, redstone, lapis, emeralds, copper, flowers, pumpkins, melons, netherite scrap, netherite, ancient debris; count; trip: true to go off alone digging until found - rare ores always do; bring: true to come back and hand them over when done. Netherite things mean a trip through the nearest Nether portal and need a diamond pickaxe), craft (target: any item name, e.g. "diamond pickaxe", "netherite pickaxe", "sticks", "bread"; count; uses what the bot carries, walks to a crafting table, furnace or smithing table nearby or puts its own down; netherite gear = the diamond item + 1 netherite ingot at a smithing table), give (who; target: item names to hand over, or empty for everything), goto (target: ' + (this.places().map(p => p.label.replace(/^the |^your /, '')).join(', ') || 'none known') + '), build (target: house, tower, wall, bridge, farm, pool, torches), dance, jump.\n'
+        + 'ACTIONS a bot can do (a plan is a list of steps, done in order): follow (who; also "come back" for a bot that is away - it walks back, never teleports), stay, wander, guard (who), attack (target: a mob type, "monsters", or a player name - only when asked), hunt (target: beef, pork, chicken, wool or food; count), mine (target: wood, stone, dirt, sand, gravel, clay, coal, iron, gold, diamonds, redstone, lapis, emeralds, copper, flowers, pumpkins, melons, netherite scrap, netherite, ancient debris; count; trip: true to go off alone digging until found - rare ores always do; bring: true to come back and hand them over when done. Netherite things mean a trip through the nearest Nether portal and need a diamond pickaxe), craft (target: any item name, e.g. "diamond pickaxe", "netherite pickaxe", "sticks", "bread"; count; uses what the bot carries, walks to a crafting table, furnace or smithing table nearby or puts its own down; netherite gear = the diamond item + 1 netherite ingot at a smithing table), give (who; target: item names to hand over, or empty for everything), goto (target: ' + (this.places().map(p => p.label.replace(/^the |^your /, '')).join(', ') || 'none known') + '), build (target: house, tower, wall, bridge, farm, pool, torches), stairs (digs a staircase from where the player stands up to the surface - for when they are stuck in a cave), dance, jump. When several bots share a job with a count, the count is the total, shared between them.\n'
         + 'ITEMS: players give bots things by throwing them (press Q) near the bot; bots catch them, use the best tools and armor they have (iron ones when they have none) and keep them. A bot that is away (see BOTS AWAY) can only come back, stay, say what it has, or keep searching.\n'
         + 'Recent chat (oldest first):\n' + (Chat.log.slice(-20).map(l => '<' + l.who + '> ' + l.text).join('\n') || '(nothing yet)') + '\n\n'
         + from.name + ' just said: "' + text + '"' + (addressed ? ' (talking to ' + addressed.map(m => m.customName).join(', ') + ')' : '') + '\n\n'
@@ -1771,7 +1928,8 @@ const Bots = {
       case 'come': case 'come back': case 'return': return { c: 'follow', lead: who || this.findPlayer(tgt, from) };
       case 'hunt': { const f = this.findFood(tgt) || { label: 'food', types: ['cow', 'pig', 'chicken', 'sheep'] }; return { c: 'hunt', types: f.types, label: f.label, n }; }
       case 'attack': { const prey = this.findPrey(' attack' + tgt, from) || { hostile: true }; return prey.me ? null : { c: 'attack', prey }; }
-      case 'build': return { c: 'build', what: this.buildWhat(tgt) || 'house' };
+      case 'stairs': return { c: 'stairs' };
+      case 'build': return / (stairs|staircase|steps|way up|way out) /.test(tgt) ? { c: 'stairs' } : { c: 'build', what: this.buildWhat(tgt) || 'house' };
       case 'goto': { const pl = this.findPlace(tgt) || this.places().find(p => tgt.includes(p.label.replace(/^the |^your /, ''))); return pl ? { c: 'goto', place: pl } : who ? { c: 'follow', lead: who } : null; }
       case 'follow': return { c: 'follow', lead: who || this.findPlayer(tgt, from) };
       case 'guard': return { c: 'guard', lead: who };

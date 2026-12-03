@@ -33,7 +33,12 @@ const Cloud = {
     await this.readPlayers();
     // a device that doesn't know who's playing just asks the name (no list of names to pick from:
     // nobody can pick someone else's name from a list)
-    if (!knowsMe && G.state === 'title') await G.ui.askName();
+    // only one player has ever played on this account: that's you, so no need to ask
+    if (!knowsMe && this.players.length === 1) {
+      let now = false; try { now = !!localStorage.getItem('blockrealm-nick'); } catch (e) { now = false; }
+      if (!now) { Net.setNick(this.players[0].name); if (G.ui.renderNameFace) G.ui.renderNameFace(); knowsMe = true; G.ui.message('Welcome back, ' + Net.nick + '!'); }
+    }
+    if (!knowsMe && G.state === 'title') await G.ui.askName(this.players.length > 1);
     await this.pullList();
   },
 
