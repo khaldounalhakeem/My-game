@@ -531,12 +531,17 @@ const Bots = {
       }
       case 'stairs': {
         const L = lead.ent || G.player;
-        // one bot digs, the others come along behind
-        const other = this.mine().find(o => o !== m && !o.dead && o.bb && o.bb.mode === 'stairs');
-        if (other) { b.mode = 'follow'; b.lead = lead; ok(other.customName + ' is digging the stairs. I\'ll come up with you!'); break; }
+        // several bots told: each digs its own staircase, a different way up
+        const others = this.mine().filter(o => o !== m && !o.dead && o.bb && o.bb.mode === 'stairs' && o.bb.stairs);
         const yaw = L.yaw !== undefined ? L.yaw : L.remote && L.remote.yaw !== undefined ? L.remote.yaw : 0, x = Math.floor(L.pos.x), y = Math.floor(L.pos.y + 0.01), z = Math.floor(L.pos.z);
         if (this.skyAbove(x, y, z)) { this.say(m, 'You can already see the sky from there! Just walk up.'); this.finish(m); break; }
-        const st = this.stairsPlan(x, y, z, yaw);
+        const st = this.stairsPlan(x, y, z, yaw, new Set(others.filter(o => Math.abs(o.bb.stairs.x - x) + Math.abs(o.bb.stairs.z - z) < 4).map(o => o.bb.stairs.ax + ',' + o.bb.stairs.az)));
+        if (!st && others.length) {
+          // no other way up left: help dig one of the staircases (the one with the fewest diggers)
+          const crew = o => this.mine().filter(q => q.bb && q.bb.stairs === o.bb.stairs).length, buddy = others.slice().sort((a, c) => crew(a) - crew(c))[0];
+          b.mode = 'stairs'; b.lead = lead; b.stairs = buddy.bb.stairs; b.timer = 900; b.digT = 0; b.bestD = Infinity; b.lostT = 0;
+          ok(['I\'ll help ' + buddy.customName + ' dig!', 'Helping ' + buddy.customName + ' with the stairs!'][Math.random() * 2 | 0]); break;
+        }
         if (!st) { this.say(m, 'I can\'t dig a safe way up from here (water or lava, or someone built above us). Let\'s try another spot!'); this.finish(m); break; }
         b.mode = 'stairs'; b.lead = lead; b.stairs = st; b.timer = 900; b.digT = 0; b.bestD = Infinity; b.lostT = 0;
         ok(['Okay! I\'ll dig stairs up to the surface. Follow me!', 'Stairs coming up! Stay right behind me.', 'On it! Digging a way up, ' + st.steps + ' steps.'][Math.random() * 3 | 0]);
@@ -1083,6 +1088,12 @@ const Bots = {
         }
         b.bestD = Infinity; b.lostT = 0;
         m.yaw = Math.atan2(S.ax, S.az);
+        // pushed about (by you or another bot) and not getting up the step: hop onto it
+        const prog = along + m.pos.y + k * 2;
+        if (prog > (b.stairBest || -Infinity) + 0.2) { b.stairBest = prog; b.stairT = 0; }
+        else if ((b.stairT = (b.stairT || 0) + dt) > 4 && !this.stairCells(S, k).some(([x, y, z]) => DEFS[W.getBlock(x, y, z)].solid) && DEFS[W.getBlock(Math.floor(cx), fy - 1, Math.floor(cz))].solid) {
+          b.stairT = 0; m.pos.set(cx, fy, cz); m.vel.set(0, 0, 0);
+        }
         // made it up onto the new step: out in the open, or on to the next one
         if (along > 0.55 && m.pos.y >= fy - 0.05) {
           if (this.skyAbove(Math.floor(cx), fy, Math.floor(cz))) { b.stairs = null; this.say(m, ['We\'re out! Come on up!', 'The stairs are done! I can see the sky!', 'Made it to the top! Follow the stairs up.'][Math.random() * 3 | 0]); this.finish(m, 'stay'); b.mode = 'stay'; setTimeout(() => { if (b.mode === 'stay' && !b.stairs) this.finish(m); }, 15000); return out; }
@@ -1099,7 +1110,7 @@ const Bots = {
             else { b.stairs = null; this.say(m, 'I can\'t dig any further here, it\'s not safe!'); this.finish(m); }
             return out;
           }
-          b.digT = (b.digT || 0) + dt;
+          b.digT = (b.digT || 0) + dt; b.stairT = 0;
           if (Math.random() < dt * 6) { m.swingT = 0.3; G.particles.burst(qx + 0.5, qy + 0.5, qz + 0.5, [0x888888, 0x666666], 2, 1, 0.08); }
           if (b.digT >= this.mineTime(m, id) * 0.75) { b.digT = 0; this.breakFor(m, qx, qy, qz, true); }
           return out;
@@ -1108,7 +1119,7 @@ const Bots = {
         const flx = Math.floor(cx), flz = Math.floor(cz), fl = W.getBlock(flx, fy - 1, flz);
         if (!DEFS[fl] || !DEFS[fl].solid || DEFS[fl].liquid) {
           const blk = this.count(b, ID.cobblestone) ? ID.cobblestone : this.count(b, ID.dirt) ? ID.dirt : ID.cobblestone;
-          this.take(b, blk, 1); W.setBlock(flx, fy - 1, flz, blk); m.swingT = 0.3;
+          this.take(b, blk, 1); W.setBlock(flx, fy - 1, flz, blk); m.swingT = 0.3; b.stairT = 0;
           G.sound.play('place', new THREE.Vector3(flx + 0.5, fy - 0.5, flz + 0.5), blk);
           return out;
         }
@@ -1499,11 +1510,12 @@ const Bots = {
     return [[cx - S.ax, fy + 1, cz - S.az], [cx, fy, cz], [cx, fy + 1, cz], [cx, fy + 2, cz]];
   },
   /* the cheapest safe way up from a spot: tries the way you look first, then the other three */
-  stairsPlan(x, y, z, yaw) {
+  stairsPlan(x, y, z, yaw, skip) {
     const W = G.world, f = Math.round(Math.atan2(-Math.sin(yaw), -Math.cos(yaw)) / (Math.PI / 2));
     let best = null;
     for (let r = 0; r < 4; r++) {
       const a = (f + [0, 1, -1, 2][r]) * Math.PI / 2, S = { x, y, z, ax: Math.round(Math.sin(a)), az: Math.round(Math.cos(a)), k: 1 };
+      if (skip && skip.has(S.ax + ',' + S.az)) continue;
       let cost = 0, ok = false, k = 1;
       for (; k <= 120 && y + k < WH - 3; k++) {
         const cx = x + S.ax * k, cz = z + S.az * k, fy = y + k;
@@ -1782,10 +1794,31 @@ const Bots = {
     const key = this.dataKey(); if (this.dataFor === key) return;
     this.dataFor = key; this.bags = {}; this.away = {};
     let o = null; try { o = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { o = null; }
+    if (!o && this.saved) o = this.saved;
     if (!o || typeof o !== 'object') return;
     const toBag = x => { const bag = {}, special = []; if (x && x.bag) for (const [k, n] of Object.entries(x.bag)) if (ID[k] !== undefined && n > 0) bag[ID[k]] = Math.min(99999, n | 0); if (x && Array.isArray(x.sp)) for (const s of x.sp.slice(0, 64)) if (s && ID[s.k] !== undefined) special.push({ id: ID[s.k], count: Math.max(1, s.c | 0), e: s.e ? cleanEnch(s.e) : undefined, n: s.n ? cleanName(s.n) : undefined }); return { bag, special }; };
     if (o.bags) for (const [n, x] of Object.entries(o.bags)) this.bags[n] = toBag(x);
     if (o.away) for (const [n, r] of Object.entries(o.away)) if (r && typeof r === 'object' && Number.isFinite(r.x) && Number.isFinite(r.z) && ['overworld', 'nether', 'end'].includes(r.dim)) this.away[n] = r;
+  },
+  /* the bots' names, bags and trips, kept inside the world save as well (so they come back from your
+     account even when this device forgets everything) */
+  exportData() { this.saveData(); return { names: this.names(), bags: this.dataObj().bags, away: this.away || {} }; },
+  importData(o) {
+    if (!o || typeof o !== 'object') return;
+    let has = false;
+    try { has = !!localStorage.getItem(this.storeKey()); } catch (e) { has = false; }
+    if (!has && Array.isArray(o.names)) this.setNames(o.names.filter(n => typeof n === 'string').slice(0, BOT_MAX));
+    let hasData = false;
+    try { hasData = !!localStorage.getItem(this.dataKey()); } catch (e) { hasData = false; }
+    if (!hasData && (o.bags || o.away)) { try { localStorage.setItem(this.dataKey(), JSON.stringify({ bags: o.bags || {}, away: o.away || {} })); } catch (e) { /* no storage */ } this.dataFor = null; this.saved = o; }
+  },
+  dataObj() {
+    const bags = {};
+    for (const [n, b] of Object.entries(this.bags || {})) {
+      const bag = {}; for (const [id, c] of Object.entries(b.bag || {})) if (DEFS[id] && c > 0) bag[DEFS[id].key] = c;
+      bags[n] = { bag, sp: (b.special || []).map(s => ({ k: DEFS[s.id].key, c: s.count, e: s.e, n: s.n })) };
+    }
+    return { bags, away: this.away };
   },
   saveData() {
     this.dirty = false;

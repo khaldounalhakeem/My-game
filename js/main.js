@@ -3335,6 +3335,7 @@ G.continueSaved = async (id) => {
     else ow.stampOldEdits(); }
   G.applyFixes();
   G.endDragonDead = !!s.endDragonDead;
+  if (G.Bots && G.Bots.importData) { G.Bots.saved = null; G.Bots.importData(s.bots); }
   G.netherVisited = !!s.netherVisited;
   if (s.dim === 'nether' || s.dim === 'end') useDim(s.dim); else restoreDrops('overworld');
   G.chests = s.chests || {};
@@ -3414,7 +3415,7 @@ G.save = (opts) => {
     v: 1, pal: ID_PALETTE, name: G.worldName || 'My World', seed: G.seed, mode: P.mode, time: G.time, dragonTimer: G.dragonTimer,
     pos: P.pos.toArray(), spawn: P.spawn.toArray(), yaw: P.yaw, pitch: P.pitch,
     health: P.dead ? 20 : P.health, hunger: P.hunger, saturation: P.saturation || 0, xp: P.xp, level: P.level,
-    inv: P.inv.toJSON(), pocket: G.ui.heldAside ? G.ui.heldAside().map(slotToArr) : [], edits: G.worlds.overworld.serializeEdits(), netherEdits: G.worlds.nether.serializeEdits(), endEdits: G.worlds.end.serializeEdits(), endDragonDead: !!G.endDragonDead,
+    inv: P.inv.toJSON(), pocket: G.ui.heldAside ? G.ui.heldAside().map(slotToArr) : [], edits: G.worlds.overworld.serializeEdits(), netherEdits: G.worlds.nether.serializeEdits(), endEdits: G.worlds.end.serializeEdits(), endDragonDead: !!G.endDragonDead, bots: G.Bots && G.Bots.exportData ? G.Bots.exportData() : undefined,
     pets: Object.assign({}, G.pets || {}, { [G.dim]: serializePets().concat(G.pendingPets || []) }),
     dim: G.dim, netherVisited: !!G.netherVisited, chests: G.chests || {}, enderChest: G.enderChest ? slotsJSON(G.enderChest) : null, signs: G.signs || {}, crops: G.crops || {}, oldGen: G.worlds.overworld.oldGen ? [...G.worlds.overworld.oldGen] : [], genVer: G.worlds.overworld.genVer ? Object.fromEntries(G.worlds.overworld.genVer) : {}, keepInventory: !!G.keepInventory, noFireSpread: !!G.noFireSpread, myFlag: G.myFlag || null, difficulty: G.difficulty, chestVer: G.chestVer || {}, furnaces: G.furnaces || {}, worldOpts: G.worldOpts || null, cheats: !!G.cheats, hardcore: !!G.hardcore, rules: G.rules || {}, adventure: !!G.player.adventure, anchor: G.anchor || null, trials: G.trials || {}, lastDeath: G.lastDeath || null, drops: Object.assign({}, G.dimDrops || {}, { [G.dim]: serializeDrops() }), gen: G.worlds.overworld.legacy ? undefined : 2,
   };
@@ -3855,7 +3856,7 @@ function boot() {
   G.cloudInit = Cloud.init();
   // the first time someone opens the game here (no name yet, and their account knows none): ask it
   { let had = true; try { had = !!localStorage.getItem('blockrealm-nick'); } catch (e) { had = true; }
-    if (!had) Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 4000))]).then(() => { let now = false; try { now = !!localStorage.getItem('blockrealm-nick'); } catch (e) { now = true; } if (!now && G.state === 'title' && !document.querySelector('.copy-pick')) G.ui.askName(); }); }
+    if (!had) Promise.race([G.cloudInit, new Promise(r => setTimeout(r, window.claude ? 20000 : 4000))]).then(() => { let now = false; try { now = !!localStorage.getItem('blockrealm-nick'); } catch (e) { now = true; } if (!now && G.state === 'title' && !document.querySelector('.copy-pick')) G.ui.askName(); }); }
   G.applyOptions();
   const recent = G.worldList()[0];
   G.bootRecent = !!recent;

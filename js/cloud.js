@@ -33,15 +33,27 @@ const Cloud = {
     await this.readPlayers();
     // a device that doesn't know who's playing just asks the name (no list of names to pick from:
     // nobody can pick someone else's name from a list)
-    // only one player has ever played on this account: that's you, so no need to ask
-    if (!knowsMe && this.players.length === 1) {
+    // this device forgot who's playing (devices wipe what games keep): your account remembers the last
+    // name played here, so you just carry on as you
+    let last = '';
+    try { const snap = await this.col.doc('me').get(); if (snap.exists && typeof snap.data().name === 'string') last = Net.clean(snap.data().name); } catch (e) { last = ''; }
+    if (!last && this.players.length) last = this.players[0].name;
+    if (!knowsMe && last && !randomName(last)) {
       let now = false; try { now = !!localStorage.getItem('blockrealm-nick'); } catch (e) { now = false; }
-      if (!now) { Net.setNick(this.players[0].name); if (G.ui.renderNameFace) G.ui.renderNameFace(); knowsMe = true; G.ui.message('Welcome back, ' + Net.nick + '!'); }
+      if (!now || randomName(Net.nick)) { const box = document.querySelector('.copy-pick'); if (box && box.querySelector('.name-ask')) box.remove(); Net.setNick(last); if (G.ui.renderNameFace) G.ui.renderNameFace(); G.ui.message('Welcome back, ' + Net.nick + '!'); }
+      knowsMe = true;
     }
-    if (!knowsMe && G.state === 'title') await G.ui.askName(this.players.length > 1);
+    if (!knowsMe && G.state === 'title') await G.ui.askName(false);
+    this.rememberMe();
     await this.pullList();
   },
 
+  /* the name you play under, kept in your account */
+  async rememberMe() {
+    if (!this.ready || typeof Net === 'undefined' || !Net.nick || randomName(Net.nick)) return;
+    if (this.meSaved === Net.nick) return;
+    try { await this.col.doc('me').set({ name: Net.nick, last: Date.now() }); this.meSaved = Net.nick; } catch (e) { /* offline: try next time */ }
+  },
   async readPlayers() {
     try {
       const snap = await this.col.doc('players').get();
