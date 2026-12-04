@@ -18,7 +18,21 @@ const randomName = n => /^Player\d{3}$/.test(n || '');
 const Cloud = {
   ready: false, col: null, dev: '', fixList: [], index: [], players: [], timers: {}, pushing: {}, lastPush: {}, status: '',
 
+  /* what happened while starting (kept online so whoever looks after the game can see why something went wrong) */
+  logs: [], logT: 0,
+  log(m) {
+    try {
+      this.logs.push(Math.round(performance.now() / 100) / 10 + 's ' + String(m).slice(0, 160));
+      if (this.logs.length > 80) this.logs.splice(0, this.logs.length - 80);
+      if (!this.col || this.logT) return;
+      this.logT = setTimeout(() => { this.logT = 0; try { this.col.doc('log_' + (this.dev || 'x')).set({ v: typeof VERSION_TAG !== 'undefined' ? VERSION_TAG : '', at: Date.now(), nick: (typeof Net !== 'undefined' && Net.nick) || '', acct: G.acct || '', lines: this.logs.slice() }).catch(() => {}); } catch (e) { /* offline */ } }, 3000);
+    } catch (e) { /* never matters */ }
+  },
   async init() {
+    try { await this.init2(); } catch (e) { this.log('init error: ' + (e && e.message)); }
+  },
+  async init2() {
+    this.log('start');
     let knowsMe = false;
     try { knowsMe = !!localStorage.getItem('blockrealm-nick'); } catch (e) { knowsMe = false; }
     const use = n => (window.claude && window.claude.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null));
@@ -28,6 +42,7 @@ const Cloud = {
     try { uid = await user.id(); } catch (e) { uid = null; }
     if (!uid) return;
     this.col = db.collection('data/users/' + uid);
+    this.log('db ok');
     this.dev = deviceId();
     this.ready = true;
     await this.readPlayers();
@@ -40,9 +55,11 @@ const Cloud = {
     if (!acct && oldNick && !randomName(oldNick)) acct = this.accounts.find(a => a.id === slugOf(oldNick)) || null;
     if (!acct && this.accounts.length === 1 && !oldNick) acct = this.accounts[0]; // the only player here
     if (!acct && oldNick && !randomName(oldNick) && !this.accounts.length) acct = await this.makeAccount(oldNick); // played before accounts
-    if (!acct) { const box = document.querySelector('.copy-pick'); if (box) box.remove(); acct = await G.ui.signIn(); }
+    this.log('accounts ' + this.accounts.map(a => a.id).join(',') + ' saved=' + id + ' nick=' + oldNick + ' found=' + (acct && acct.id));
+    if (!acct) { const box = document.querySelector('.copy-pick'); if (box) box.remove(); this.log('ask name'); acct = await G.ui.signIn(); this.log('signed in ' + (acct && acct.id)); }
     if (acct) await this.useAccount(acct, oldNick);
-    await this.pullList();
+    try { await this.pullList(); } catch (e) { this.log('list error ' + (e && e.message)); }
+    this.log('ready, worlds: ' + G.worldList().map(w => w.id).join(','));
   },
 
   /* ---------- player accounts: every player here has their own name, worlds and bots ----------
@@ -75,13 +92,15 @@ const Cloud = {
   },
   async useAccount(a, oldNick) {
     G.acct = a.id; this.acct = a;
-    const sw = document.getElementById('switch-player'); if (sw) sw.hidden = false;
+    const step = (n, f) => { try { f(); } catch (e) { this.log(n + ' error: ' + (e && e.message)); } };
+    step('button', () => { const sw = document.getElementById('switch-player'); if (sw) sw.hidden = false; });
     try { localStorage.setItem('blockrealm-acct', a.id); } catch (e) { /* no storage */ }
-    Net.setNick(a.name, true);
-    if (G.ui.renderNameFace) G.ui.renderNameFace();
-    if (G.claimOldWorlds) G.claimOldWorlds();
+    step('nick', () => Net.setNick(a.name, true));
+    step('face', () => { if (G.ui.renderNameFace) G.ui.renderNameFace(); });
+    step('old worlds', () => { if (G.claimOldWorlds) G.claimOldWorlds(); });
     a.last = Date.now(); this.saveAccounts();
-    if (G.afterAccount) G.afterAccount();
+    this.log('account ' + a.id);
+    step('after', () => { if (G.afterAccount) G.afterAccount(); });
   },
   /* change your name: only to one nobody else here has */
   async rename(name) {

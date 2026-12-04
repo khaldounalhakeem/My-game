@@ -1393,6 +1393,21 @@ const UI = {
       box.appendChild(card); document.body.appendChild(box);
     });
   },
+  /* a yes/no question in a box */
+  askYes(title, text, yesText, noText) {
+    return new Promise(done => {
+      document.querySelectorAll('.copy-pick').forEach(b => b.remove());
+      const box = document.createElement('div'); box.className = 'copy-pick';
+      const card = document.createElement('div'); card.className = 'copy-card';
+      const h = document.createElement('h3'); h.textContent = title;
+      const p = document.createElement('p'); p.textContent = text;
+      const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'btn mc gold'; yes.textContent = yesText;
+      const no = document.createElement('button'); no.type = 'button'; no.className = 'btn'; no.textContent = noText;
+      yes.addEventListener('click', () => { box.remove(); G.sound.play('click'); done(true); });
+      no.addEventListener('click', () => { box.remove(); G.sound.play('click'); done(false); });
+      card.append(h, p, yes, no); box.appendChild(card); document.body.appendChild(box);
+    });
+  },
   /* more than one player on this account: "Are you Omar?" (one tap), or type your own name */
   confirmName(name) {
     return new Promise(done => {

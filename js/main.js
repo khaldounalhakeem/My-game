@@ -3243,7 +3243,8 @@ G.startNew = (mode, name) => {
     G.ui.message('Looking for your world online...');
     (async () => {
       try {
-        await Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 15000))]);
+        await Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 15000))]).catch(() => {});
+        Cloud.log('new world ' + seedNow + '? checking online');
         if (Cloud.ready) {
           await Cloud.readIndex();
           const id = String(seedNow), mine = Cloud.mine(id);
@@ -3254,7 +3255,8 @@ G.startNew = (mode, name) => {
             return;
           }
         }
-      } catch (e) { /* start fresh below */ }
+        Cloud.log('nothing online for ' + seedNow + ': fresh world');
+      } catch (e) { Cloud.log('check error ' + (e && e.message)); }
       G.ui.fromMultiplayer = fromMP;
       try { G.startNew(mode, name); } finally { G.ui.fromMultiplayer = false; G.startChecked = false; }
     })();
@@ -3304,6 +3306,22 @@ G.startNew = (mode, name) => {
   Net.joinWorld(G.seed);
 };
 
+/* a lost world put back for you is waiting, but you're in another copy of it: offer it (asks once per game) */
+G.offerGift = async () => {
+  if (G.giftOffered || !Cloud.ready || G.state !== 'play' || !G.worldId) return;
+  let has = false; try { has = await Cloud.hasRestore(G.worldId); } catch (e) { has = false; }
+  Cloud.log('play check ' + G.worldId + ' me=' + Cloud.me() + ' waiting=' + has);
+  if (!has || G.giftOffered) return;
+  G.giftOffered = true;
+  const id = G.worldId;
+  if (G.pause) try { G.pause(); } catch (e) { /* keep going */ }
+  const ok = await G.ui.askYes('Your real world is back!', 'Your lost world (with everything you built, your level and your gear) is saved online for you. Load it now?', 'Yes, load my world', 'Not now');
+  if (!ok) { if (G.resume) G.resume(); return; }
+  Cloud.log('loading lost world from the offer');
+  try { G.toTitle(); } catch (e) { /* already there */ }
+  setTimeout(() => G.continueSaved(id), 400);
+};
+setInterval(() => { if (G.state === 'play' && !G.giftOffered && G.worldId && Cloud.ready) G.offerGift(); }, 20000);
 G.continueSaved = async (id) => {
   // tapped more than once while it loads: open it once
   if (G.opening && Date.now() - G.opening < 20000) return;
@@ -3313,7 +3331,8 @@ G.continueSaved = async (id) => {
 async function openSaved(id) {
   Sound.init();
   // let the online saves finish starting up first (a few seconds at most), so nothing waiting online is missed
-  if (G.cloudInit && !G.cloudDone) { if (!Cloud.ready) G.ui.message('Getting your online saves...'); await Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 15000))]); }
+  if (G.cloudInit && !G.cloudDone) { if (!Cloud.ready) G.ui.message('Getting your online saves...'); await Promise.race([G.cloudInit, new Promise(r => setTimeout(r, 15000))]).catch(() => {}); }
+  Cloud.log('open ' + id + ' ready=' + Cloud.ready + ' acct=' + G.acct + ' me=' + Cloud.me());
   const entry = id ? G.findWorld(id) : (G.myLastWorld && G.findWorld(G.myLastWorld)) || G.worldList()[0];
   // your own online copy is used when this device has none or an older one. Someone else's copy is
   // only used if you pick it yourself.
@@ -3325,6 +3344,7 @@ async function openSaved(id) {
     let pick = null;
     // a lost world put back for you (once): it wins over whatever this device has
     const gift = await Cloud.restoreFor(entry.id);
+    Cloud.log('lost world waiting: ' + (gift ? 'yes, used' : 'no'));
     if (gift) {
       try { localStorage.setItem(worldKey(entry.id), gift.text); } catch (e) { G.cloudCopy = gift.text; }
       here = gift.text;
@@ -3923,6 +3943,7 @@ function boot() {
   Net.init();
   migrateOldSave();
   recoverWorlds();
+  window.addEventListener('error', e => Cloud.log('page error: ' + (e && e.message)));
   G.cloudInit = Cloud.init().finally(() => { G.cloudDone = true; });
   // the first time someone opens the game here (no name yet, and their account knows none): ask it
   { let had = true; try { had = !!localStorage.getItem('blockrealm-nick'); } catch (e) { had = true; }
