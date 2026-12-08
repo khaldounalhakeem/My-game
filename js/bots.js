@@ -96,6 +96,12 @@ const Bots = {
   names() { try { const a = JSON.parse(localStorage.getItem(this.storeKey()) || localStorage.getItem(this.storeKey(true)) || '[]'); return Array.isArray(a) ? a.filter(n => typeof n === 'string').slice(0, BOT_MAX) : []; } catch (e) { return this.mem || []; } },
   setNames(a) { this.mem = a; try { localStorage.setItem(this.storeKey(), JSON.stringify(a)); } catch (e) { /* no storage */ } },
   mine() { return G.mobs.filter(m => m.type === 'bot' && !m.remoteCtl && !m.removed); },
+  /* names of my bots that a friend's game is already running here (and that friend wins the tie) */
+  twins() {
+    const out = new Set(), me = String(Net.uid || '');
+    for (const m of G.mobs) if (m.type === 'bot' && m.remoteCtl && !m.removed && !m.dead && m.customName && String(m.remoteCtl) < me) out.add(m.customName);
+    return out;
+  },
   all() { return G.mobs.filter(m => m.type === 'bot' && !m.removed && !m.dead); },
   takenNames() {
     const s = new Set(this.all().map(m => m.customName));
@@ -159,12 +165,17 @@ const Bots = {
     const want = this.names(), P = G.player, W = G.world, rd = W.renderDist * 16 - 8;
     let have = this.mine();
     for (const m of have) if (!want.includes(m.customName)) m.removeSilently();
+    // the same bot (same name) is already here from a friend's game (they play with the same bots): only one copy
+    // stays - the one of whoever has the smaller id - so 10 bots never turn into 20
+    const twin = this.twins();
+    for (const m of have) if (twin.has(m.customName) && !m.dead) { this.saveBag(m); m.removeSilently(); }
+    if (twin.size) have = this.mine();
     // bots far away (left behind, or off on a trip past the loaded land) carry on out of sight
     if (!P.dead) for (const m of have) if (!m.dead && !m.removed && want.includes(m.customName) && (!W.isLoaded(m.pos.x, m.pos.z) || Math.hypot(m.pos.x - P.pos.x, m.pos.z - P.pos.z) > rd)) this.goAway(m);
     this.awayTick(now ? 0 : Math.max(0, step));
     if (this.dirty || Date.now() - (this.savedAt || 0) > 5000) { this.savedAt = Date.now(); this.saveData(); }
     have = this.mine();
-    const missing = want.filter(n => !have.some(m => m.customName === n && !m.dead) && !(this.away && this.away[n]));
+    const missing = want.filter(n => !have.some(m => m.customName === n && !m.dead) && !(this.away && this.away[n]) && !twin.has(n));
     // the ones that came through the portal with you are right behind you
     const along = missing.filter(n => this.comeAlong && this.comeAlong.has(n));
     if (along.length && !P.dead) { for (const n of along) { this.comeAlong.delete(n); const m = this.spawn(n); m.bb.lead = { ent: G.player, peer: null, name: Net.nick }; } return; }
@@ -1608,6 +1619,11 @@ const Bots = {
   /* found them all (or ran out of time) */
   tripDone(m) {
     const b = m.bb, T = b.trip, res = b.res;
+    if (res && (res.label === 'netherite' || res.label === 'netherite scrap') && this.count(b, ID.ancient_debris) && G.dim !== 'nether') {
+      T.done = true;
+      this.netheriteJob(m, res.label === 'netherite' ? 'netherite_ingot' : 'netherite_scrap', this.count(b, ID.ancient_debris), b.bring, b.from || { ent: G.player, peer: null, name: Net.nick });
+      return;
+    }
     this.smeltLoot(m, res);
     const prod = T.got, n = prod ? this.count(b, prod) : 0;
     T.done = true;
@@ -1616,6 +1632,25 @@ const Bots = {
     if (b.bring) { if (n) this.say(m, 'Got ' + this.itemText(prod, n) + '! Bringing ' + (n > 1 ? 'them' : 'it') + ' to you.'); this.doCmd(m, { c: 'follow' }, b.from || { ent: G.player, peer: null, name: Net.nick }, true); return; }
     if (n) this.say(m, ['I got ' + this.itemText(prod, n) + '! Say "' + m.customName + ' come back" when you want ' + (n > 1 ? 'them' : 'it') + '.', 'Found ' + this.itemText(prod, n) + '! I\'ll wait here till you call me.'][Math.random() * 2 | 0]);
     b.mode = 'stay';
+  },
+  /* ancient debris turned into netherite for real: coal and stone from a cave, wood for a table if needed,
+     a furnace made and put down, the debris smelted (scrap, then netherite - no gold needed), then handed over */
+  netheriteJob(m, key, n, give, from) {
+    const b = m.bb, sum = ids => ids.reduce((a, id) => a + (id !== undefined ? this.count(b, id) : 0), 0);
+    const smelts = key === 'netherite_ingot' ? n * 2 : n;
+    const coalNeed = Math.max(0, Math.ceil(smelts / 5) - sum([ID.coal, ID.charcoal]) - sum([ID.coal_block]) * 9);
+    const hasFurnace = this.count(b, ID.furnace) > 0; // its own: a furnace it saw may be far away once it's back from the cave
+    const cobbleNeed = hasFurnace ? 0 : Math.max(0, 8 - this.groupIds('#cobble').reduce((a, id) => a + this.count(b, id), 0));
+    const hasTable = hasFurnace || this.count(b, ID.crafting_table) > 0 || this.groupIds('#planks').reduce((a, id) => a + this.count(b, id), 0) >= 4 || this.groupIds('#log').reduce((a, id) => a + this.count(b, id), 0) >= 1;
+    const steps = [];
+    const get = (word, k) => { const res = this.findResource(' ' + word + ' '); if (res && k > 0) steps.push({ c: 'mine', res, n: k }); };
+    get('coal', coalNeed);
+    get('stone', cobbleNeed);
+    if (!hasTable) get('wood', 1);
+    steps.push({ c: 'craft', key, n, give: !!give });
+    const what = this.itemText(ID.ancient_debris, n), need = [coalNeed ? 'coal' : '', cobbleNeed ? 'stone' : '', !hasTable ? 'wood' : ''].filter(Boolean);
+    this.say(m, 'I got ' + what + '! ' + (need.length ? 'Now I need ' + need.join(', ').replace(/, ([^,]*)$/, ' and $1') + (cobbleNeed ? ' to make a furnace and smelt ' : ' to smelt ') + (n > 1 ? 'them' : 'it') + '.' : 'Time to smelt ' + (n > 1 ? 'them' : 'it') + ' in a furnace!'));
+    this.doPlan(m, steps, from, true);
   },
   /* ancient debris goes in the furnace: netherite scrap (and once more for an ingot) */
   smeltLoot(m, res) {
@@ -1694,7 +1729,15 @@ const Bots = {
           if (r.left > 0 && Date.now() - (r.toldAt || 0) > 25000) { r.toldAt = Date.now(); this.say(this.fake(n), ['Found ' + (prod === ID.ancient_debris ? 'some ancient debris' : this.itemText(prod, got)) + '! ' + r.left + ' more to go.', 'Yes! Another one! ' + r.left + ' more.', r.dim === 'nether' && Math.random() < 0.5 ? 'A ghast is shooting at me, but I found more debris!' : 'Still digging... found one more!'][Math.random() * 3 | 0]); }
           if (r.left <= 0) {
             const bag = this.bagOf(n);
-            if ((r.res === 'netherite' || r.res === 'netherite scrap') && bag.bag[ID.ancient_debris]) { const k = bag.bag[ID.ancient_debris], to = r.res === 'netherite' ? ID.netherite_ingot : ID.netherite_scrap; delete bag.bag[ID.ancient_debris]; bag.bag[to] = (bag.bag[to] || 0) + k; this.say(this.fake(n), 'I smelted the ancient debris in my furnace!'); }
+            if ((r.res === 'netherite' || r.res === 'netherite scrap') && bag.bag[ID.ancient_debris]) {
+              // the debris gets smelted for real once it's back: coal, stone, a furnace
+              const k = bag.bag[ID.ancient_debris];
+              r.smelt = { key: r.res === 'netherite' ? 'netherite_ingot' : 'netherite_scrap', n: k, give: !!r.bring };
+              r.done = true; this.dirty = true;
+              if (r.bring) { r.task = 'return'; r.give = null; r.t = 0; this.say(this.fake(n), 'Got ' + this.itemText(ID.ancient_debris, k) + '! Coming back to smelt ' + (k > 1 ? 'them' : 'it') + ' into ' + (r.res === 'netherite' ? 'netherite' : 'netherite scrap') + ' for you.'); }
+              else { r.task = 'stay'; r.give = null; this.say(this.fake(n), 'I got ' + this.itemText(ID.ancient_debris, k) + '! Say "' + n + ' come back" and I\'ll smelt ' + (k > 1 ? 'them' : 'it') + '.'); }
+              continue;
+            }
             this.dirty = true;
             const res2 = this.findResource(' ' + r.res + ' '), pid = res2 ? this.product(res2) : prod, have = this.countOf(n, pid);
             r.done = true;
@@ -1744,6 +1787,7 @@ const Bots = {
       const res = this.findResource(' ' + r.res + ' ');
       if (res) { this.doCmd(m, { c: 'mine', res, n: Math.max(1, r.left), trip: true, bring: r.bring }, lead, false); b.trip && (b.trip.sx = m.pos.x, b.trip.sz = m.pos.z); if (r.crumbs) b.crumbs = r.crumbs.concat(b.crumbs || []); return; }
     }
+    if (r.smelt && r.done && this.count(b, ID.ancient_debris)) { b.lead = lead; this.netheriteJob(m, r.smelt.key, this.count(b, ID.ancient_debris), r.smelt.give, lead); return; }
     if (r.task === 'return') {
       b.lead = lead;
       if (r.give) b.giveItems = r.give === 'all' ? null : r.give;
