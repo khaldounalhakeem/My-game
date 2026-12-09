@@ -76,7 +76,8 @@ const Cloud = {
       try { const me = await this.col.doc('me').get(); if (me.exists && typeof me.data().name === 'string' && !randomName(me.data().name) && !list.find(a => a.id === slugOf(me.data().name))) list.push({ id: slugOf(me.data().name), name: me.data().name, last: me.data().last || 0 }); } catch (e) { /* none */ }
       if (list.length) await this.saveAccounts(list);
     }
-    this.accounts = list.filter(a => a && typeof a.id === 'string' && typeof a.name === 'string' && a.name);
+    // copies: what the database hands back can't be changed (iPads stop with "readonly property")
+    this.accounts = list.filter(a => a && typeof a.id === 'string' && typeof a.name === 'string' && a.name).map(a => Object.assign({}, a));
     return this.accounts;
   },
   async saveAccounts(list) { this.accounts = list || this.accounts; try { await this.col.doc('accounts').set({ list: this.accounts.slice(0, 40) }); } catch (e) { /* offline */ } },
@@ -91,6 +92,7 @@ const Cloud = {
     return a;
   },
   async useAccount(a, oldNick) {
+    a = this.accounts.find(x => x.id === a.id) || Object.assign({}, a);
     G.acct = a.id; this.acct = a;
     const step = (n, f) => { try { f(); } catch (e) { this.log(n + ' error: ' + (e && e.message)); } };
     step('button', () => { const sw = document.getElementById('switch-player'); if (sw) sw.hidden = false; });
@@ -98,7 +100,8 @@ const Cloud = {
     step('nick', () => Net.setNick(a.name, true));
     step('face', () => { if (G.ui.renderNameFace) G.ui.renderNameFace(); });
     step('old worlds', () => { if (G.claimOldWorlds) G.claimOldWorlds(); });
-    a.last = Date.now(); this.saveAccounts();
+    try { a.last = Date.now(); } catch (e) { /* keep going */ }
+    this.saveAccounts();
     this.log('account ' + a.id);
     step('after', () => { if (G.afterAccount) G.afterAccount(); });
   },
@@ -110,7 +113,7 @@ const Cloud = {
     const other = this.findAccount(name);
     if (other && other.id !== this.acct.id) return 'used';
     const a = this.accounts.find(x => x.id === this.acct.id) || this.acct;
-    a.name = name; this.acct = a; await this.saveAccounts();
+    const i = this.accounts.indexOf(a), c = Object.assign({}, a, { name }); if (i >= 0) this.accounts[i] = c; this.acct = c; await this.saveAccounts();
     return 'ok';
   },
   /* someone else wants to play on this device */

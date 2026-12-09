@@ -1403,6 +1403,7 @@ G.castleSetup = () => {
 };
 /* Nabil's dog Bobby and Omar's cat Katie were lost: they come back once, tamed and with their names */
 G.giveBackPets = () => {
+  return; // given back long ago: a device that forgot must not hand them out again
   try {
     const nick = String(Net.nick || '').trim().toLowerCase(), pet = { nabil: ['wolf', 'Bobby', 'dog'], omar: ['cat', 'Katie', 'cat'] }[nick];
     if (!pet || localStorage.getItem('blockrealm-gift-pet') === '1' || G.dim !== 'overworld') return;
@@ -1416,6 +1417,7 @@ G.giveBackPets = () => {
 };
 /* Omar's netherite sword and lapis, lost when the game updated while they were in the enchanting table: given back once */
 G.giveBackOmar = () => {
+  return; // given back long ago: a device that forgot must not hand them out again
   try {
     if (String(Net.nick || '').trim().toLowerCase() !== 'omar' || localStorage.getItem('blockrealm-gift-omar') === '1') return;
     const P = G.player;
@@ -1428,6 +1430,7 @@ G.giveBackOmar = () => {
 };
 /* Nabil's enchanted netherite pickaxe and sword, taken by an allay: given back once */
 G.giveBackAllayLoot = () => {
+  return; // given back long ago: a device that forgot must not hand them out again
   try {
     if (String(Net.nick || '').trim().toLowerCase() !== 'nabil' || localStorage.getItem('blockrealm-gift-allay') === '1') return;
     const P = G.player;
@@ -3336,7 +3339,7 @@ async function openSaved(id) {
   const entry = id ? G.findWorld(id) : (G.myLastWorld && G.findWorld(G.myLastWorld)) || G.worldList()[0];
   // your own online copy is used when this device has none or an older one. Someone else's copy is
   // only used if you pick it yourself.
-  let here = null;
+  let here = null, use = null;
   here = entry ? G.readSave(entry.id) : null;
   if (entry && Cloud.ready) {
     await Cloud.readIndex();
@@ -3346,7 +3349,7 @@ async function openSaved(id) {
     const gift = await Cloud.restoreFor(entry.id);
     Cloud.log('lost world waiting: ' + (gift ? 'yes, used' : 'no'));
     if (gift) {
-      try { localStorage.setItem(worldKey(entry.id), gift.text); } catch (e) { G.cloudCopy = gift.text; }
+      G.storeSave(worldKey(entry.id), gift.text); use = gift.text;
       here = gift.text;
       G.ui.message('Your lost world is back' + (gift.from ? ' (' + gift.from + ')' : '') + '!', 'gold');
       try { const nm = JSON.parse(gift.text).name; if (nm) { G.renameWorld(entry.id, String(nm).slice(0, 32)); entry.name = String(nm).slice(0, 32); } } catch (e) { /* keep the name */ }
@@ -3365,14 +3368,16 @@ async function openSaved(id) {
       // a brand-new world saved online by mistake never replaces a much bigger one on this device
       if (text && here && pick === mine && here.length > text.length * 1.3 + 20000) text = null;
       if (text) {
-        try { localStorage.setItem(worldKey(entry.id), text); } catch (e) { G.cloudCopy = text; }
+        G.storeSave(worldKey(entry.id), text); use = text;
         const list = G.worldList(), w = list.find(x => x.id === entry.id);
         if (w) { delete w.cloud; delete w.cloudNewer; writeWorldList(list); }
       }
     }
   }
   let s = null;
-  try { s = entry ? JSON.parse(G.readSave(entry.id) || G.cloudCopy || 'null') : null; } catch (e) { s = null; }
+  // the copy that just came from online is the one opened, even if this device had no room to keep it
+  try { s = entry ? JSON.parse(use || G.readSave(entry.id) || G.cloudCopy || 'null') : null; } catch (e) { s = null; }
+  Cloud.log('opened ' + (use ? 'the online copy' : 'the copy on this device') + (s ? ' level ' + s.level + ' size ' + (use || G.readSave(entry.id) || '').length : ' (none)'));
   G.cloudCopy = null;
   if (!s) { G.ui.message('No saved world found.'); return; }
   translateSave(s);
@@ -3518,6 +3523,17 @@ G.claimOldWorlds = () => {
     }
     if (changed) writeWorldList(mine.sort((a, b) => (b.last || 0) - (a.last || 0)));
   } catch (e) { /* storage full */ }
+};
+/* keep a save on this device; when it's full, old backup copies make room (they're online too) */
+G.storeSave = (key, text) => {
+  // the old copy of this same world from before accounts (often a fresh desert one) must never be opened instead
+  const id = key.split('-world-')[1];
+  if (G.acct && id) try { localStorage.removeItem('blockrealm-world-' + id); } catch (e) { /* none */ }
+  try { localStorage.setItem(key, text); return true; } catch (e) { /* full */ }
+  try {
+    for (const k of Object.keys(localStorage)) if (/-backup$/.test(k)) localStorage.removeItem(k);
+    localStorage.setItem(key, text); return true;
+  } catch (e) { G.cloudCopy = text; if (typeof Cloud !== 'undefined') Cloud.log('device full: could not keep ' + key); return false; }
 };
 /* a world's save on this device: your own, or (not played since accounts came) the old one */
 G.readSave = id => {
