@@ -225,7 +225,9 @@ const Bots = {
 
   /* ---------- hearing chat ---------- */
   hear(text, from) {
-    const bots = this.mine().filter(m => !m.dead), awayN = Object.keys(this.away || {}).filter(n => this.names().includes(n));
+    const bots = this.mine().filter(m => !m.dead);
+    for (const m of bots) if (this.away && this.away[m.customName]) { delete this.away[m.customName]; this.dirty = true; } // it's right here
+    const awayN = Object.keys(this.away || {}).filter(n => this.names().includes(n));
     if (!bots.length && !awayN.length) return;
     const low = ' ' + text.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ') + ' ';
     const everyone = / (everyone|everybody|all of you|you all|guys|bots|team) /.test(low);
@@ -367,6 +369,8 @@ const Bots = {
     // stuck down a cave: "build me stairs to go up", "dig a way out"
     if (has(/ (stairs|staircase|steps|way up|way out|get me out|get us out|dig up|dig me up|i m stuck|im stuck|tunnel up) /) && !has(/ (craft|down|downstairs) /) && !this.findItems(low).some(it => /_stairs$/.test(it.key))) return { c: 'stairs' };
     if (has(/ use (the |a |your |my )?(smithing table|crafting table|furnace|table) /) && !has(/ (craft|make|smith|upgrade|smelt|cook|forge|create|turn) /)) return { c: 'note' };
+    // "smelt this", "cook it", "smelt everything": whatever it carries that goes in a furnace (food first)
+    if (has(/ (smelt|smelt it|smell|cook|roast|burn) (this|it|that|these|them|those|everything|all|my stuff|your stuff|the stuff|stuff|what you have|the food|the meat|meat|food) /) && !this.findItems(low).some(it => it.key[0] !== '#' && SMELT[ID[it.key]])) return { c: 'smeltAny', give: true };
     // crafting: "craft a diamond pickaxe", "make a netherite pickaxe", "smelt the debris"
     if (has(/ (craft|make|smith|upgrade|smelt|cook|forge|create|turn) /) && !this.buildWhat(low)) {
       const t = this.craftTarget(low);
@@ -552,6 +556,16 @@ const Bots = {
         b.lead = lead;
         let n = cmd.n || 1;
         if (cmd.all) { const inp = this.smeltInput(cmd.key, b); n = inp ? Math.max(1, this.count(b, inp)) : 1; }
+        // food cooks right away on its campfire (no furnace, no coal, no waiting)
+        { const oid = ID[cmd.key], raw = oid !== undefined && DEFS[oid] && DEFS[oid].food ? this.smeltInput(cmd.key, b) : null;
+          if (raw) {
+            const k = Math.min(this.count(b, raw), Math.max(n, cmd.all ? 999 : n));
+            this.take(b, raw, k); this.addItem(m, oid, k);
+            G.particles.burst(m.pos.x, m.pos.y + 0.6, m.pos.z, [0xff8a1a, 0xffd04a, 0x555555], 10, 1.2);
+            if (cmd.give) { this.say(m, 'I cooked ' + this.itemText(oid, k) + ' on my campfire! Here you go!'); b.giveItems = [{ key: cmd.key, n: this.count(b, oid) }]; b.mode = 'give'; }
+            else { this.say(m, 'I cooked ' + this.itemText(oid, k) + ' on my campfire! Say "give me the ' + DEFS[oid].name.toLowerCase() + '" when you want it.'); this.finish(m); }
+            break;
+          } }
         const pl = this.craftPlan(m, cmd.key, n);
         const name = this.keyText(cmd.key, n);
         if (!pl.steps) {
@@ -562,6 +576,20 @@ const Bots = {
         b.mode = 'craft'; b.craft = { key: cmd.key, n, steps: pl.steps, i: 0, t: 0, placed: [], at: {}, give: !!cmd.give }; b.timer = 120;
         const st = new Set(pl.steps.map(x => x.r.st).filter(Boolean));
         ok(st.has('smithing') ? 'To the smithing table! Making ' + name + '.' : st.has('furnace') ? 'Okay, smelting ' + name + '!' : 'Okay, crafting ' + name + '!');
+        break;
+      }
+      case 'smeltAny': {
+        // food first, then ores and the rest
+        const ids = Object.keys(b.bag).map(Number).filter(id => b.bag[id] > 0 && SMELT[id]);
+        const food = id => DEFS[SMELT[id][0]] && DEFS[SMELT[id][0]].food ? 0 : 1;
+        ids.sort((a, c) => food(a) - food(c));
+        if (!ids.length) {
+          const P = G.player, held = P.heldSlot && P.heldSlot();
+          this.say(m, held && SMELT[held.id] ? 'Throw me the ' + DEFS[held.id].name.toLowerCase() + ' first (press Q), then I\'ll smelt it!' : 'I don\'t have anything to smelt. Throw it to me first (press Q)!');
+          this.finish(m); break;
+        }
+        const id = ids[0], outKey = DEFS[SMELT[id][0]].key;
+        this.doCmd(m, { c: 'craft', key: outKey, n: this.count(b, id), give: cmd.give !== false }, from, first);
         break;
       }
       case 'note': this.finish(m); break;
@@ -961,8 +989,18 @@ const Bots = {
             this.say(m, ['Got it!', 'Done! That was easy.', 'All clear!'][Math.random() * 3 | 0]); this.finish(m); return out;
           }
           if (!t) {
-            if (p.hunt && this.bagCount(b)) { this.say(m, 'No more animals around here. Bringing what I got!'); b.mode = 'give'; return out; }
-            this.say(m, 'I can\'t find ' + (p.hunt ? 'any animals' : p.type ? 'any ' + MOB_TYPES[p.type].name.toLowerCase() + 's' : 'anything to fight') + ' near here.'); this.finish(m); return out;
+            const foodN = Object.keys(b.bag).reduce((a, id) => a + (DEFS[id] && (DEFS[id].food || /^(beef|porkchop|chicken|mutton|leather|feather|white_wool)$/.test(DEFS[id].key)) ? b.bag[id] : 0), 0);
+            if (p.hunt && foodN) { this.say(m, 'No more animals around here. Bringing what I got!'); b.giveItems = Object.keys(b.bag).filter(id => DEFS[id] && DEFS[id].food).map(id => ({ key: DEFS[id].key, n: b.bag[id] })); if (!b.giveItems.length) b.giveItems = null; b.mode = 'give'; return out; }
+            if (p.hunt) {
+              // nothing to hunt here: off alone to find some, cook it, and come back with it
+              const ty = (p.types || [])[0], cooked = b.cook || { cow: 'steak', pig: 'cooked_porkchop', chicken: 'cooked_chicken', sheep: 'cooked_mutton' }[ty] || 'steak';
+              const want = Math.max(1, b.meatN || (b.want && b.want < 99 ? b.want : 0) || 3);
+              b.ft = { key: cooked, n: want, types: p.types || ['cow', 'pig', 'chicken', 'sheep'], t: 0, dir: Math.random() * 6.283, sx: m.pos.x, sz: m.pos.z };
+              b.mode = 'foodtrip'; b.target = null;
+              this.say(m, ['There are no animals around here. I\'ll go find some by myself!', 'No animals here! I\'ll go hunting far away and come back with food.'][Math.random() * 2 | 0]);
+              return out;
+            }
+            this.say(m, 'I can\'t find ' + (p.type ? 'any ' + MOB_TYPES[p.type].name.toLowerCase() + 's' : 'anything to fight') + ' near here.'); this.finish(m); return out;
           }
           b.target = t; b.bestD = Infinity; b.lostT = 0;
         }
@@ -996,7 +1034,11 @@ const Bots = {
           if (!b.block && b.trip) return this.seek(m, dt);
           if (!b.block) {
             if (this.bagCount(b)) { this.say(m, 'No more ' + b.res.label + ' around here. Bringing what I got!'); b.mode = 'give'; }
-            else { this.say(m, 'I can\'t find any ' + b.res.label + ' near here. Let\'s look somewhere else!'); this.finish(m); }
+            else {
+              // none near here: off alone to find some (and bring it back)
+              this.say(m, 'There\'s no ' + b.res.label + ' around here. I\'ll go find some by myself!');
+              const q = b.queue; this.doCmd(m, { c: 'mine', res: b.res, n: b.left > 0 ? b.left : 0, trip: true, bring: true }, b.lead || b.from || { ent: G.player, peer: null, name: Net.nick }, false); b.queue = q;
+            }
             return out;
           }
         }
@@ -1043,6 +1085,22 @@ const Bots = {
         b.giveItems = null; m.swingT = 0.3; this.finish(m);
         return out;
       }
+      case 'foodtrip': {
+        // walking off to hunt somewhere else: animals seen on the way are hunted right here instead
+        const F = b.ft; if (!F) { this.finish(m); return out; }
+        F.t += dt; F.scan = (F.scan || 0) - dt;
+        if (F.scan <= 0) {
+          F.scan = 1;
+          const o = G.mobs.find(q => !q.dead && !q.removed && !q.remoteCtl && F.types.includes(q.type) && !q.penned && !q.leash && !q.customName && !q.baby && q.pos.distanceTo(m.pos) < 28);
+          if (o) { const raw = { steak: 'beef', cooked_porkchop: 'porkchop', cooked_chicken: 'chicken', cooked_mutton: 'mutton' }[F.key]; b.ft = null; this.doCmd(m, { c: 'hunt', types: F.types, label: 'food', n: F.n, meat: raw, cook: F.key, quiet: true }, b.lead || { ent: G.player, peer: null, name: Net.nick }, false); this.say(m, 'Found some animals!'); return out; }
+        }
+        const far = Math.hypot(m.pos.x - F.sx, m.pos.z - F.sz);
+        if (F.t > 30 || far > 56) { this.goAway(m); return out; }
+        const W = G.world;
+        if (!W.isLoaded(m.pos.x + Math.sin(F.dir) * 10, m.pos.z + Math.cos(F.dir) * 10) || (F.stuck = (Math.hypot(m.pos.x - (F.lx || 0), m.pos.z - (F.lz || 0)) < 0.6 ? (F.stuck || 0) + dt : 0)) > 3) { F.dir += 1.3; F.stuck = 0; }
+        if (Math.hypot(m.pos.x - (F.lx || 0), m.pos.z - (F.lz || 0)) > 1) { F.lx = m.pos.x; F.lz = m.pos.z; }
+        return this.walkTo(m, m.pos.x + Math.sin(F.dir) * 6, m.pos.y, m.pos.z + Math.cos(F.dir) * 6, dt, 0.3);
+      }
       case 'craft': {
         const C = b.craft;
         if (!C) { this.finish(m); return out; }
@@ -1067,7 +1125,7 @@ const Bots = {
         }
         C.t += dt;
         if (Math.random() < dt * 4) m.swingT = 0.3;
-        const dur = st === 'furnace' ? Math.min(8, 1.2 * x.times) : st === 'smithing' ? 1.6 : Math.min(2, 0.6 + 0.15 * x.times);
+        const dur = st === 'furnace' ? Math.min(3, 0.6 + 0.25 * x.times) : st === 'smithing' ? 1.6 : Math.min(2, 0.6 + 0.15 * x.times);
         if (C.t < dur) return out;
         C.t = 0;
         if (!this.doStep(m, x)) {
@@ -1736,6 +1794,7 @@ const Bots = {
     const r = { dim: G.dim, x: m.pos.x, y: m.pos.y, z: m.pos.z, task: 'stay', t: 0 };
     if (through) Object.assign(r, { dim: through.dim, x: through.x, y: through.y, z: through.z, task: 'mine', res: b.res.label, left: b.left, bring: !!b.bring, portal: through.portal, walk: 20 });
     else if (b.mode === 'mine' && b.trip && !b.trip.done) Object.assign(r, { task: 'mine', res: b.res.label, left: b.left, bring: !!b.bring });
+    else if (b.mode === 'foodtrip' && b.ft) Object.assign(r, { task: 'hunt', meat: b.ft.key, left: b.ft.n, bring: true });
     else if (b.mode === 'portal' && b.portal) Object.assign(r, { task: 'portal', res: b.res.label, left: b.left, bring: !!b.bring, eta: Math.hypot(b.portal.x - m.pos.x, b.portal.z - m.pos.z) / 4.3, portal: { dim: G.dim, x: b.portal.x, y: b.portal.y, z: b.portal.z } });
     else if (['follow', 'guard', 'return', 'give', 'goto', 'dance'].includes(b.mode)) Object.assign(r, { task: 'return', give: b.mode === 'give' || (b.giveItems && b.giveItems.length) ? b.giveItems || 'all' : null });
     if (r.task !== 'return' && b.crumbs && b.crumbs.length > 1 && r.dim === G.dim) r.crumbs = b.crumbs.slice(-300);
@@ -1782,6 +1841,18 @@ const Bots = {
             r.done = true;
             if (r.bring) { r.task = 'return'; r.give = [{ key: DEFS[pid].key, n: have }]; r.t = 0; this.say(this.fake(n), 'Got ' + this.itemText(pid, have) + '! Coming back to give ' + (have > 1 ? 'them' : 'it') + ' to you.'); }
             else { r.task = 'stay'; r.give = null; this.say(this.fake(n), 'I got ' + this.itemText(pid, have) + '! Say "' + n + ' come back" when you want ' + (have > 1 ? 'them' : 'it') + '.'); }
+          }
+        }
+      } else if (r.task === 'hunt') {
+        if (r.t >= 9 * (0.6 + Math.random() * 0.8)) {
+          r.t = 0;
+          const id = ID[r.meat] !== undefined ? ID[r.meat] : ID.steak;
+          this.bagAdd(n, id, 1); r.left--;
+          if (r.left > 0 && Date.now() - (r.toldAt || 0) > 25000) { r.toldAt = Date.now(); this.say(this.fake(n), ['Got one! ' + r.left + ' more to go.', 'Hunting... found another one!', 'Yum, cooking it on my campfire!'][Math.random() * 3 | 0]); }
+          if (r.left <= 0) {
+            const have = this.countOf(n, id);
+            r.task = 'return'; r.done = true; r.t = 0; r.give = [{ key: DEFS[id].key, n: have }]; this.dirty = true;
+            this.say(this.fake(n), 'Got ' + this.itemText(id, have) + '! I cooked ' + (have > 1 ? 'them' : 'it') + ' on my campfire. Coming back to give ' + (have > 1 ? 'them' : 'it') + ' to you!');
           }
         }
       } else if (r.task === 'portal') {
@@ -1875,7 +1946,7 @@ const Bots = {
   awayStatus(n) {
     const r = this.away[n]; if (!r) return '';
     const P = G.player, where = r.dim !== G.dim ? 'in the ' + (r.dim === 'nether' ? 'Nether' : r.dim === 'end' ? 'End' : 'Overworld') : Math.round(Math.hypot(r.x - P.pos.x, r.z - P.pos.z)) + ' blocks away';
-    return r.task === 'mine' ? 'I\'m ' + where + ', looking for ' + r.res + ' (' + Math.max(0, r.left) + ' more to find).' : r.task === 'return' ? 'I\'m on my way back, ' + where + '.' : r.task === 'portal' ? 'I\'m walking to the Nether portal.' : 'I\'m ' + where + ', waiting for you.';
+    return r.task === 'hunt' ? 'I\'m ' + where + ', hunting (' + Math.max(0, r.left) + ' more to get).' : r.task === 'mine' ? 'I\'m ' + where + ', looking for ' + r.res + ' (' + Math.max(0, r.left) + ' more to find).' : r.task === 'return' ? 'I\'m on my way back, ' + where + '.' : r.task === 'portal' ? 'I\'m walking to the Nether portal.' : 'I\'m ' + where + ', waiting for you.';
   },
   /* the bags of all bots, kept in the browser so things given to a bot stay with it */
   dataKey(old) { return 'blockrealm-botdata-' + (G.seed !== undefined ? G.seed : 'x') + '-' + (old ? Net.nick || '' : this.who()); },
