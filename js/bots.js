@@ -12,6 +12,7 @@ const BOT_PERSONALITY = { Max: 'brave, loves fighting monsters and protecting fr
 const BOT_LEVEL = { diamonds: 9, redstone: 9, lapis: 18, gold: 18, iron: 30, coal: 45, emeralds: 30, copper: 40, ores: 14, 'netherite scrap': 15, netherite: 15, 'ancient debris': 15 };
 const BOT_FIND_SECS = { diamonds: 40, emeralds: 60, gold: 20, redstone: 10, lapis: 12, iron: 12, coal: 6, copper: 8, wood: 4, stone: 1, ores: 8, 'netherite scrap': 50, netherite: 50, 'ancient debris': 50 };
 const BOT_RARE = /^(diamonds|emeralds|gold|redstone|lapis|netherite|netherite scrap|ancient debris)$/;
+const BOT_GROUP_RE = { '#sword': /_sword$/, '#pickaxe': /_pickaxe$/, '#axe': /_axe$/, '#shovel': /_shovel$/, '#hoe': /_hoe$/, '#helmet': /_helmet$/, '#chestplate': /_chestplate$/, '#leggings': /_leggings$/, '#boots': /_boots$/, '#armor': /_(helmet|chestplate|leggings|boots)$/ };
 const BOT_STATION = { table: 'crafting_table', furnace: 'furnace', smithing: 'smithing_table' };
 const botSkin = n => { let h = 7; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % SKINS.length; };
 
@@ -236,6 +237,8 @@ const Bots = {
     const first = who[0] || (awayWho.length ? this.fake(awayWho[0]) : null);
     if (/ (be quiet|shh+|stop talking|quiet) /.test(low)) { this.quiet = true; if (first) this.say(first, 'Okay, we\'ll be quiet.'); return; }
     if (/ (you can talk|talk again|be loud|stop being quiet) /.test(low)) { this.quiet = false; if (first) this.say(first, 'Yay, we can talk again!'); return; }
+    // "the ones with swords defend me, the ones with pickaxes mine stone": each group by what it carries
+    if (!named && this.toolGroups(low).length) { this.hearGroups(this.toolGroups(low), bots, from); return; }
     // the order with the names taken out, then cut into steps: "get wood and then build a house"
     let rest = low;
     for (const n of BOT_NAMES.concat(this.names())) rest = rest.split(' ' + n.toLowerCase() + ' ').join(' ');
@@ -281,6 +284,36 @@ const Bots = {
     }
     if (!smart && steps.some(Boolean) && !question) { who.forEach((m, i) => this.doPlan(m, share(steps.filter(Boolean), i), from, i === 0 || crew > 1)); return; }
     this.chatter(text, from, named ? who : null);
+  },
+  /* groups picked by the tool they carry: [{kind, at, end, cmd}] */
+  TOOL_KIND: { sword: 'sword', swords: 'sword', pickaxe: 'pickaxe', pickaxes: 'pickaxe', pick: 'pickaxe', picks: 'pickaxe', axe: 'axe', axes: 'axe', shovel: 'shovel', shovels: 'shovel', bow: 'bow', bows: 'bow', hoe: 'hoe', hoes: 'hoe' },
+  toolGroups(low) {
+    const T = '(swords?|pickaxes?|picks?|axes?|shovels?|bows?|hoes?)';
+    const re = new RegExp(' (?:(?:the ones|those|whoever|the guys|guys|the bots|bots|anyone|everyone|people|ones|whoever has|who ever)(?: who| that| which| with)?(?: got| have| has| had| holding| carrying| are holding| is holding)?(?: a| an| the| their| his| her)? ' + T + '|' + T + ' (?:guys|people|bots|ones|team)|(?:if you have|if you got|you with|those with|the ones with)(?: a| an| the)? ' + T + ')(?= )', 'g');
+    const found = []; let mm;
+    while ((mm = re.exec(low))) found.push({ kind: this.TOOL_KIND[mm[1] || mm[2] || mm[3]], at: mm.index, end: mm.index + mm[0].length });
+    return found.map((g, i) => Object.assign(g, { cmd: ' ' + low.slice(g.end, i + 1 < found.length ? found[i + 1].at : low.length).replace(/^ (and|then|also|go and|should|can|will|please|must|you|to) /, ' ').trim() + ' ' }));
+  },
+  hasTool(m, kind) {
+    const b = m.bb || { bag: {} }, ids = Object.keys(b.bag || {}).filter(id => b.bag[id] > 0).map(Number).concat((b.special || []).map(x => x.id));
+    const re = { sword: /_sword$/, pickaxe: /_pickaxe$/, axe: /_axe$/, shovel: /_shovel$/, bow: /^(bow|crossbow)$/, hoe: /_hoe$/ }[kind];
+    return ids.some(id => DEFS[id] && re.test(DEFS[id].key));
+  },
+  hearGroups(groups, bots, from) {
+    const used = new Set(), names = { sword: 'swords', pickaxe: 'pickaxes', axe: 'axes', shovel: 'shovels', bow: 'bows', hoe: 'hoes' };
+    for (const g of groups) {
+      let members = bots.filter(m => !used.has(m) && this.hasTool(m, g.kind));
+      if (!members.length) members = bots.filter(m => this.hasTool(m, g.kind)); // someone with two tools does both jobs' first one
+      const parts = g.cmd.split(/ (?:and then|then|after that|and) /).map(t => ' ' + t.trim() + ' ').filter(t => t.trim());
+      const steps = parts.map(t => this.parse(t, from)).filter(st => st && st.c !== 'note');
+      if (!members.length) { const m = bots[0]; if (m) this.say(m, 'Nobody has ' + (g.kind === 'axe' ? 'an axe' : 'a ' + g.kind) + '! Throw one to us (press Q).'); continue; }
+      if (!steps.length) { this.say(members[0], 'We have the ' + names[g.kind] + ', but what should we do?'); continue; }
+      members.forEach((m, i) => {
+        used.add(m);
+        const n = members.length, mine = steps.map(st => !(st.c === 'mine' || st.c === 'hunt') || !st.n ? st : st.n >= n ? Object.assign({}, st, { n: Math.floor(st.n / n) + (i < st.n % n ? 1 : 0) }) : i < st.n ? Object.assign({}, st, { n: 1 }) : null).filter(Boolean);
+        if (mine.length) this.doPlan(m, mine, from, i === 0);
+      });
+    }
   },
   /* hand over a number of things from several bots: each gives what it has until there's enough */
   shareGive(who, st, from, all) {
@@ -339,7 +372,7 @@ const Bots = {
       const t = this.craftTarget(low);
       if (t) return { c: 'craft', key: t.key, n: t.n, all: t.all, give: has(/ (for me|give|bring|me a|me an|me some|me the|me \d+) /) };
     }
-    const items = this.findItems(low), gear = items.some(it => { const d = DEFS[ID[it.key]]; return d && (d.tool || d.armor || /_sword$/.test(d.key)); });
+    const items = this.findItems(low), gear = items.some(it => { if (BOT_GROUP_RE[it.key]) return true; const d = DEFS[ID[it.key]]; return d && ((d.tool && typeof d.tool === 'object') || d.armor || /_sword$/.test(d.key)); });
     if (has(/ (give|hand|drop|throw) /) || (has(/ bring (me|us|it|them|everything|what|all) /) && (gear || !(this.findResource(low) || this.findFood(low))))) return { c: 'give', lead: this.findPlayer(low, from), items };
     if (has(/ (what do you have|what did you get|inventory|your stuff|show me) /)) return { c: 'bag' };
     if (has(/ (build|make|dig) /) && this.buildWhat(low)) return { c: 'build', what: this.buildWhat(low) };
@@ -1238,7 +1271,10 @@ const Bots = {
     b.gear = null; this.dirty = true;
     return out;
   },
-  groupIds(key) { return (key && key[0] === '#' ? GROUPS[key] || [] : [key]).map(k => ID[k]).filter(x => x !== undefined); },
+  groupIds(key) {
+    if (key && BOT_GROUP_RE[key]) return (this.bg = this.bg || {})[key] || (this.bg[key] = DEFS.filter(d => d && d.key && BOT_GROUP_RE[key].test(d.key)).map(d => d.id !== undefined ? d.id : ID[d.key]).filter(x => x !== undefined));
+    return (key && key[0] === '#' ? GROUPS[key] || [] : [key]).map(k => ID[k]).filter(x => x !== undefined);
+  },
   itemText(id, n) { const nm = DEFS[id] ? DEFS[id].name.toLowerCase() : 'something'; return n === 1 ? (/^[aeiou]/.test(nm) ? 'an ' : 'a ') + nm : n + ' ' + nm; },
   keyText(key, n) {
     if (key[0] === '#') return (n ? n + ' ' : 'any ') + ({ '#planks': 'planks', '#log': 'logs', '#cobble': 'cobblestone', '#wool': 'wool' }[key] || key.slice(1));
@@ -1257,6 +1293,9 @@ const Bots = {
     }
     for (const [p, key] of [['netherite', 'netherite_ingot'], ['netherites', 'netherite_ingot'], ['iron', 'iron_ingot'], ['gold', 'gold_ingot'], ['diamonds', 'diamond'], ['wood', '#log'], ['logs', '#log'], ['log', '#log'],
       ['planks', '#planks'], ['plank', '#planks'], ['wooden planks', '#planks'], ['wood planks', '#planks'], ['cobble', 'cobblestone'], ['debris', 'ancient_debris'], ['scrap', 'netherite_scrap'], ['scraps', 'netherite_scrap'], ['emeralds', 'emerald'], ['coals', 'coal']]) add(p, key);
+    // "your sword", "a pickaxe": whichever one it has
+    for (const [p, key] of [['sword', '#sword'], ['swords', '#sword'], ['pickaxe', '#pickaxe'], ['pickaxes', '#pickaxe'], ['pick', '#pickaxe'], ['axe', '#axe'], ['axes', '#axe'], ['shovel', '#shovel'], ['shovels', '#shovel'], ['hoe', '#hoe'], ['hoes', '#hoe'],
+      ['helmet', '#helmet'], ['chestplate', '#chestplate'], ['leggings', '#leggings'], ['boots', '#boots'], ['armor', '#armor']]) add(p, key);
     a.sort((x, y) => y[0].length - x[0].length);
     return (this.idx = a);
   },
@@ -1990,6 +2029,8 @@ const Bots = {
         if (!m || m.dead) continue;
         const said = typeof r.text === 'string' ? r.text : '';
         if (said) { setTimeout(() => this.say(m, said), delay); delay += 1100; }
+        // "Max, give me your sword": only Max does it, even if the others chat along
+        if (addressed && addressed.length && !addressed.includes(m)) { first = false; continue; }
         const steps = (Array.isArray(r.plan) ? r.plan : r.action ? [{ action: r.action, target: r.target }] : []).slice(0, 6).map(st => this.stepFromClaude(st, from, text)).filter(Boolean);
         if (steps.length) { this.doPlan(m, steps, from, false); }
         first = false;
