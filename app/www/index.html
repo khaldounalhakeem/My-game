@@ -5969,7 +5969,8 @@ const UI = {
     const card = h('div', { class: 'pcard' },
       h('div', { class: 'pc-name' }, P.name), h('div', { class: 'pc-title' }, P.title),
       h('div', { class: 'pc-row' }, h('span', { class: 'pc-lvl' }, 'LVL ' + P.level)),
-      h('div', { class: 'pc-ranks' }, [['1', '1v1'], ['2', '2v2'], ['3', '3v3']].map(([k, t]) => { const l = rankLabel(k); return h('div', null, h('small', null, t + ' '), h('b', { style: l.placed ? `color:${l.color}` : '' }, l.placed ? l.text.split(' · ')[0] : `Placements ${rankedState(k).games}/${PLACEMENT_GAMES}`)); })),
+      // earned ranks only; placement progress lives on the Ranked screen and in Profile
+      h('div', { class: 'pc-ranks' }, [['1', '1v1'], ['2', '2v2'], ['3', '3v3']].filter(([k]) => rankLabel(k).placed).map(([k, t]) => { const l = rankLabel(k); return h('div', null, h('small', null, t + ' '), h('b', { style: `color:${l.color}` }, l.text.split(' · ')[0])); })),
       h('div', { class: 'pc-pad', id: 'cloudstatus' }, Cloud.label()),
       Cloud.canConnect() ? h('button', { class: 'ghost cloudbtn', onclick: async (e) => { e.target.textContent = 'Connecting…'; const ok = await Cloud.connect(); this.toast(ok ? 'Connected: your account progress is loaded' : 'Still not connected. Make sure you are signed in to Claude in this browser.'); this.show('main'); } }, 'CONNECT TO MY CLAUDE ACCOUNT') : null,
       h('div', { class: 'xpbar' }, h('i', { style: `width:${Math.min(100, P.xp / xpForLevel(P.level) * 100)}%` })),
