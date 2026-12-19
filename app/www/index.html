@@ -507,6 +507,18 @@ Profile.unlocked = Object.assign({}, DEFAULT_PROFILE.unlocked, Profile.unlocked 
 for (const k of ['octane', 'dominus', 'fennec']) if (!Profile.unlocked.body.includes(k)) Profile.unlocked.body.unshift(k);
 
 function xpForLevel(l) { return 600 + l * 150; }
+function toggleFullscreen() {
+  try {
+    const d = document, el = d.documentElement;
+    if (!d.fullscreenElement && !d.webkitFullscreenElement) {
+      const req = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen;
+      if (req) req.call(el);
+    } else {
+      const ex = d.exitFullscreen || d.webkitExitFullscreen;
+      if (ex) ex.call(d);
+    }
+  } catch (e) { /* fullscreen may be blocked inside an embed */ }
+}
 
 </script>
 <script>/* src/cloud.js */
@@ -898,15 +910,21 @@ function respawnSpots(kind) {
 // ============================================================================
 
 const BODIES = {
-  octane: { name: 'Comet', type: 'Comet', l: 118.01, w: 84.2, h: 36.16, ox: 13.88, oy: 20.75, wf: 51, wb: -34, rf: 12.5, rb: 15 },
+  octane: { name: 'Arrow', type: 'Arrow', l: 118.01, w: 84.2, h: 36.16, ox: 13.88, oy: 20.75, wf: 51, wb: -34, rf: 12.5, rb: 15 },
   dominus: { name: 'Baron', type: 'Baron', l: 127.93, w: 83.28, h: 31.3, ox: 9.0, oy: 15.75, wf: 52, wb: -36, rf: 12, rb: 13.5 },
-  fennec: { name: 'Fox', type: 'Comet', l: 118.01, w: 84.2, h: 36.16, ox: 13.88, oy: 20.75, wf: 47, wb: -36, rf: 13.5, rb: 14.5 },
-  striker: { name: 'Striker', type: 'Comet', l: 118.01, w: 84.2, h: 36.16, ox: 13.88, oy: 20.75, wf: 51, wb: -34, rf: 12.5, rb: 15 },
+  fennec: { name: 'Fox', type: 'Arrow', l: 118.01, w: 84.2, h: 36.16, ox: 13.88, oy: 20.75, wf: 47, wb: -36, rf: 13.5, rb: 14.5 },
+  striker: { name: 'Striker', type: 'Arrow', l: 118.01, w: 84.2, h: 36.16, ox: 13.88, oy: 20.75, wf: 51, wb: -34, rf: 12.5, rb: 15 },
   phantom: { name: 'Phantom', type: 'Baron', l: 127.93, w: 83.28, h: 31.3, ox: 9.0, oy: 15.75, wf: 51, wb: -33, rf: 12, rb: 13.5 },
   blade: { name: 'Blade', type: 'Blade', l: 131.49, w: 80.52, h: 30.3, ox: 12.5, oy: 11.75, wf: 51, wb: -35, rf: 13.5, rb: 15 },
   wedge: { name: 'Wedge', type: 'Wedge', l: 128.82, w: 84.67, h: 29.39, ox: 9.01, oy: 12.09, wf: 50, wb: -35, rf: 12.5, rb: 14 },
   hybrid: { name: 'Hybrid X', type: 'Hybrid', l: 127.02, w: 82.19, h: 34.16, ox: 13.88, oy: 20.75, wf: 54, wb: -36, rf: 13, rb: 15 },
   tank: { name: 'Bulwark', type: 'Bulwark', l: 120.72, w: 76.71, h: 41.66, ox: 13.88, oy: 20.75, wf: 49, wb: -35, rf: 14, rb: 15.5 },
+  viper: { name: 'Viper', type: 'Baron', l: 129.5, w: 82.0, h: 30.5, ox: 9.5, oy: 14.0, wf: 52, wb: -35, rf: 12.5, rb: 14 },
+  comet: { name: 'Comet', type: 'Hybrid', l: 124.0, w: 83.0, h: 33.5, ox: 13.0, oy: 19.5, wf: 52, wb: -35, rf: 12.5, rb: 14.5 },
+  titan: { name: 'Titan', type: 'Bulwark', l: 122.0, w: 80.0, h: 40.0, ox: 13.0, oy: 20.0, wf: 50, wb: -35, rf: 14, rb: 15.5 },
+  raptor: { name: 'Raptor', type: 'Blade', l: 131.0, w: 80.0, h: 30.0, ox: 12.0, oy: 12.0, wf: 51, wb: -35, rf: 13, rb: 15 },
+  drift: { name: 'Drift King', type: 'Arrow', l: 119.0, w: 84.0, h: 35.5, ox: 13.5, oy: 20.5, wf: 50, wb: -34, rf: 12.5, rb: 15 },
+  apex: { name: 'Apex', type: 'Wedge', l: 128.0, w: 85.0, h: 29.0, ox: 9.0, oy: 12.0, wf: 50, wb: -35, rf: 12.5, rb: 14 },
 };
 
 function newControls() {
@@ -1646,20 +1664,23 @@ const PAINTS = [
   { name: 'Team', hex: null }, { name: 'Crimson', hex: 0xd0202a }, { name: 'Lime', hex: 0x7fe02a }, { name: 'Purple', hex: 0x8a3cff },
   { name: 'Black', hex: 0x1b1d22 }, { name: 'Titanium White', hex: 0xf4f4f0 }, { name: 'Cobalt', hex: 0x2948d6 }, { name: 'Sky Blue', hex: 0x5cc8ff },
   { name: 'Saffron', hex: 0xf2c814 }, { name: 'Forest Green', hex: 0x1f7a3c }, { name: 'Pink', hex: 0xff5fb6 }, { name: 'Burnt Sienna', hex: 0x9a4a1e },
+  { name: 'Teal', hex: 0x13b6a6 }, { name: 'Magenta', hex: 0xd6209c }, { name: 'Charcoal', hex: 0x30343c },
 ];
 const ACCENTS = [0xeeeeee, 0x111111, 0xf2c814, 0x00e0ff, 0xff2bd0, 0x7fe02a, 0xff3030, 0x9a5cff];
 
 const ITEMS = {
-  body: { octane: 'Comet', dominus: 'Baron', fennec: 'Fox', striker: 'Striker', phantom: 'Phantom', blade: 'Blade', wedge: 'Wedge', hybrid: 'Hybrid X', tank: 'Bulwark' },
-  decal: { none: 'None', stripes: 'Racing Stripes', flames: 'Flames', tiger: 'Tiger', checker: 'Checkered', lightning: 'Lightning', dots: 'Polka', camo: 'Camo' },
-  wheels: { classic: 'Classic', spinner: 'Spinners', neon: 'Neon Rims', gold: 'Gold Rush', offroad: 'Offroad', star: 'Star Hubs' },
-  boost: { standard: 'Standard', flames: 'Hellfire', neon: 'Neon', rainbow: 'Rainbow', bubbles: 'Bubbles', ion: 'Ion Sparks', smoke: 'Smokestack', hearts: 'Lovestruck' },
-  explosion: { classic: 'Classic', fireworks: 'Fireworks', confetti: 'Confetti', lightning: 'Thunderstrike', shockwave: 'Shockwave', supernova: 'Supernova' },
-  topper: { none: 'None', cap: 'Ball Cap', crown: 'Royal Crown', halo: 'Halo', propeller: 'Propeller', cone: 'Traffic Cone', horns: 'Devil Horns' },
-  antenna: { none: 'None', flag: 'Team Flag', ball: 'Mini Ball', star: 'Gold Star', heart: 'Heart', bolt: 'Bolt' },
+  body: { octane: 'Arrow', dominus: 'Baron', fennec: 'Fox', striker: 'Striker', phantom: 'Phantom', blade: 'Blade', wedge: 'Wedge', hybrid: 'Hybrid X', tank: 'Bulwark', viper: 'Viper', comet: 'Comet', titan: 'Titan', raptor: 'Raptor', drift: 'Drift King', apex: 'Apex' },
+  decal: { none: 'None', stripes: 'Racing Stripes', flames: 'Flames', tiger: 'Tiger', checker: 'Checkered', lightning: 'Lightning', dots: 'Polka', camo: 'Camo', hexes: 'Hex Mesh', waves: 'Waves', circuit: 'Circuit', splatter: 'Splatter', grid: 'Grid', scales: 'Dragon Scales', tribal: 'Tribal' },
+  wheels: { classic: 'Classic', spinner: 'Spinners', neon: 'Neon Rims', gold: 'Gold Rush', offroad: 'Offroad', star: 'Star Hubs', chrome: 'Chrome', carbon: 'Carbon', blades: 'Blades', lotus: 'Lotus', turbine: 'Turbine', spikes: 'Spikes', retro: 'Retro', galaxy: 'Galaxy', flame: 'Firestarter' },
+  boost: { standard: 'Standard', flames: 'Hellfire', neon: 'Neon', rainbow: 'Rainbow', bubbles: 'Bubbles', ion: 'Ion Sparks', smoke: 'Smokestack', hearts: 'Lovestruck', plasma: 'Plasma', snow: 'Snowfall', confetti: 'Party', sparkle: 'Sparkles', void: 'Void', ghost: 'Spectre', inferno: 'Inferno' },
+  explosion: { classic: 'Classic', fireworks: 'Fireworks', confetti: 'Confetti', lightning: 'Thunderstrike', shockwave: 'Shockwave', supernova: 'Supernova', blackhole: 'Black Hole', nuke: 'Nuke', rainbow: 'Rainbow', geyser: 'Geyser', meteor: 'Meteor', disco: 'Disco', frost: 'Deep Freeze', vortex: 'Vortex', phoenix: 'Phoenix' },
+  topper: { none: 'None', cap: 'Ball Cap', crown: 'Royal Crown', halo: 'Halo', propeller: 'Propeller', cone: 'Traffic Cone', horns: 'Devil Horns', antlers: 'Antlers', mohawk: 'Mohawk', star: 'Star', flower: 'Daisy', cube: 'Cube', pumpkin: 'Pumpkin', sombrero: 'Sombrero', fin: 'Shark Fin' },
+  antenna: { none: 'None', flag: 'Team Flag', ball: 'Mini Ball', star: 'Gold Star', heart: 'Heart', bolt: 'Bolt', diamond: 'Diamond', skull: 'Skull', cherry: 'Cherries', ring: 'Gold Ring', pennant: 'Pennant', dice: 'Dice', note: '8-Ball', spiral: 'Spiral', crown: 'Mini Crown' },
 };
 const RARITY = ['Common', 'Uncommon', 'Rare', 'Very Rare', 'Import', 'Exotic', 'Black Market'];
 const RARITY_COLORS = ['#c8c8c8', '#9fe06a', '#6aa8ff', '#b27dff', '#ff5a5a', '#ffd54a', '#ff3db8'];
+// every garage item is available to the player
+for (const cat in ITEMS) { if (!Array.isArray(Profile.unlocked[cat])) Profile.unlocked[cat] = []; for (const k in ITEMS[cat]) if (!Profile.unlocked[cat].includes(k)) Profile.unlocked[cat].push(k); }
 
 const QUICKCHAT = {
   Information: ['I got it!', 'Need boost!', 'Take the shot!', 'Defending...', 'Go for it!', 'Centering!', 'All yours.', 'In position.', 'Incoming!', 'Faking.', 'Bumping!', 'On your left.', 'On your right.', 'Passing!', 'Rotating back.'],
@@ -3680,6 +3701,13 @@ const Net = {
         quitToMenu('party');
         return;
       }
+      // in the lobby, move me off a full team onto the open one (the leader keeps their team)
+      if (!pp || pp.phase === 'lobby') {
+        const size = pp ? pp.size : (this.settings.size || 1);
+        const my = this.myTeam === 1 ? 1 : 0;
+        const onT = (t) => ms.filter(m => !(m.isMe && m.sameTab) && (m.presence.team === 1 ? 1 : 0) === t).length;
+        if (onT(my) >= size && onT(1 - my) < size) { this.setTeam(1 - my); return; }
+      }
     }
     const host = this.isHost ? null : this.hostPeerObj();
     const pp = host ? host.presence.party : null;
@@ -4682,6 +4710,12 @@ const CAR_SHAPES = {
   wedge: { lower: [[-62, -2], [-64, 14], [-10, 20], [60, 14], [82, 6], [82, -2]], cabin: [[-30, 19], [-18, 28], [10, 28], [30, 17]], w: 84, cw: 50, spoiler: true },
   hybrid: { lower: [[-58, -2], [-60, 20], [-34, 25], [30, 25], [70, 16], [80, 6], [78, -2]], cabin: [[-34, 25], [-20, 40], [10, 40], [32, 25]], w: 80, cw: 60, spoiler: true },
   tank: { lower: [[-56, -2], [-56, 30], [-40, 34], [44, 34], [66, 26], [70, 12], [68, -2]], cabin: [[-38, 34], [-26, 52], [18, 52], [38, 34]], w: 76, cw: 64, spoiler: false },
+  viper: { lower: [[-62, -2], [-64, 16], [-40, 21], [44, 21], [74, 13], [84, 6], [82, -2]], cabin: [[-40, 21], [-20, 33], [16, 33], [40, 21]], w: 82, cw: 58, spoiler: true },
+  comet: { lower: [[-56, -2], [-58, 19], [-32, 25], [30, 25], [68, 16], [80, 7], [78, -2]], cabin: [[-32, 25], [-18, 41], [12, 41], [32, 25]], w: 82, cw: 60, spoiler: true, fins: true },
+  titan: { lower: [[-54, -2], [-54, 30], [-38, 35], [46, 35], [66, 27], [70, 12], [68, -2]], cabin: [[-36, 35], [-24, 54], [20, 54], [40, 35]], w: 80, cw: 66, spoiler: false },
+  raptor: { lower: [[-60, -2], [-62, 15], [-28, 21], [22, 21], [86, 6], [88, -1]], cabin: [[-34, 21], [-20, 32], [8, 32], [32, 19]], w: 78, cw: 52, spoiler: false, fins: true },
+  drift: { lower: [[-54, -2], [-56, 20], [-30, 27], [32, 27], [64, 19], [78, 9], [76, -2]], cabin: [[-30, 27], [-16, 45], [14, 45], [34, 26]], w: 84, cw: 62, spoiler: true },
+  apex: { lower: [[-64, -2], [-66, 13], [-10, 19], [62, 13], [84, 6], [84, -2]], cabin: [[-32, 18], [-20, 27], [12, 27], [32, 16]], w: 85, cw: 50, spoiler: true },
 };
 
 // Detailed models for the three classic cars. Local frame: +x forward, +y up (0 = centre of mass, ground at -17), +z right.
@@ -4783,6 +4817,13 @@ function decalTexture(decal, base, accent) {
       case 'lightning': g.lineWidth = 8; for (let k = 0; k < 3; k++) { g.beginPath(); let y = h * (0.3 + k * 0.2); g.moveTo(0, y); for (let x = 0; x < w; x += 24) { y += (Math.random() - 0.5) * 40; g.lineTo(x, y); } g.stroke(); } break;
       case 'dots': for (let i = 0; i < 40; i++) { g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 6 + Math.random() * 10, 0, Math.PI * 2); g.fill(); } break;
       case 'camo': for (let i = 0; i < 60; i++) { g.fillStyle = pick([ac, '#2f3a24', '#58613d', hex2css(base)]); g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 10 + Math.random() * 25, 6 + Math.random() * 14, Math.random() * 3, 0, Math.PI * 2); g.fill(); } break;
+      case 'hexes': { g.lineWidth = 3; for (let y = 0; y < h + 30; y += 26) for (let x = 0; x < w + 30; x += 30) { const oy = (Math.round(x / 30) % 2) * 13; g.beginPath(); for (let a = 0; a < 6; a++) { const an = a / 6 * Math.PI * 2 + 0.52, px = x + Math.cos(an) * 14, py = y + oy + Math.sin(an) * 14; a ? g.lineTo(px, py) : g.moveTo(px, py); } g.closePath(); g.stroke(); } break; }
+      case 'waves': g.lineWidth = 6; for (let k = 0; k < 7; k++) { g.beginPath(); const y = h * (0.12 + k * 0.12); for (let x = 0; x <= w; x += 8) g.lineTo(x, y + Math.sin(x / 26 + k) * 10); g.stroke(); } break;
+      case 'circuit': { g.lineWidth = 3; for (let i = 0; i < 26; i++) { g.beginPath(); let x = Math.random() * w, y = Math.random() * h; g.moveTo(x, y); for (let s = 0; s < 4; s++) { if (Math.random() < 0.5) x += (Math.random() - 0.5) * 80; else y += (Math.random() - 0.5) * 80; g.lineTo(x, y); } g.stroke(); g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill(); } break; }
+      case 'splatter': for (let i = 0; i < 50; i++) { g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 2 + Math.random() * 16, 0, Math.PI * 2); g.fill(); } break;
+      case 'grid': g.lineWidth = 2; for (let x = 0; x <= w; x += 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y <= h; y += 24) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } break;
+      case 'scales': for (let y = 0; y < h + 20; y += 16) for (let x = 0; x < w + 20; x += 20) { const oy = (Math.round(x / 20) % 2) * 8; g.beginPath(); g.arc(x, y + oy, 12, Math.PI * 0.15, Math.PI * 0.85); g.stroke(); } break;
+      case 'tribal': g.lineWidth = 7; for (let k = 0; k < 5; k++) { g.beginPath(); const y = h * (0.2 + k * 0.15); g.moveTo(0, y); g.bezierCurveTo(w * 0.3, y - 40, w * 0.6, y + 40, w, y - 10); g.stroke(); } break;
     }
     // panel line + shading
     g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, 0, w, h * 0.06); g.fillRect(0, h * 0.94, w, h * 0.06);
@@ -4822,6 +4863,14 @@ function buildCar(car) {
   }
   if (shape.fins) for (const z of [-1, 1]) { const f = new THREE.Mesh(new THREE.BoxGeometry(30, 14, 3), new THREE.MeshStandardMaterial({ color: accent })); f.position.set(-50, 22, z * 30); f.rotation.z = 0.4; model.add(f); }
   const fr = shape.lower[shape.lower.length - 2];
+  const rr = shape.lower[0];
+  const detMat = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.6, metalness: 0.3 });
+  const split = new THREE.Mesh(new THREE.BoxGeometry(12, 3, shape.w * 0.92), detMat); split.position.set(fr[0] + 2, 1, 0); model.add(split);
+  const diff = new THREE.Mesh(new THREE.BoxGeometry(10, 4, shape.w * 0.8), detMat); diff.position.set(rr[0] + 4, 2, 0); model.add(diff);
+  for (const z of [-1, 1]) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(fr[0] - rr[0], 5, 3), detMat); skirt.position.set((fr[0] + rr[0]) / 2, 2, z * (shape.w / 2 - 1)); model.add(skirt);
+    const mir = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 8), new THREE.MeshStandardMaterial({ color: accent, roughness: 0.4 })); mir.position.set(shape.cabin[0][0] + 2, shape.cabin[0][1] + 2, z * (shape.cw / 2 + 2)); model.add(mir);
+  }
   meta = { front: [fr[0], fr[1]], rear: [shape.lower[0][0], 12], roofX0, roofX1, roofY, w: shape.w, lightW: 0.32 };
   }
   // lights
@@ -4841,7 +4890,7 @@ function buildCar(car) {
   const b = car.body;
   const wheels = [];
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.9 });
-  const rimCol = { classic: 0xc0c6cf, spinner: 0xe8e8e8, neon: 0x30f0ff, gold: 0xffc83a, offroad: 0x333333, star: 0xff4fd8 }[lo.wheels || 'classic'];
+  const rimCol = ({ classic: 0xc0c6cf, spinner: 0xe8e8e8, neon: 0x30f0ff, gold: 0xffc83a, offroad: 0x333333, star: 0xff4fd8, chrome: 0xf2f6ff, carbon: 0x2a2d33, blades: 0xd8dde6, lotus: 0x7fe0a0, turbine: 0x9fb0cf, spikes: 0xcc3333, retro: 0xffcf6a, galaxy: 0x8a5cff, flame: 0xff6a1a })[lo.wheels || 'classic'] || 0xc0c6cf;
   const rimMat = new THREE.MeshStandardMaterial({ color: rimCol, metalness: 0.8, roughness: 0.25, emissive: lo.wheels === 'neon' ? 0x30f0ff : 0x000000, emissiveIntensity: 0.6 });
   for (const [x, r] of [[b.wf, b.rf], [b.wb, b.rb]]) for (const z of [-1, 1]) {
     const pivot = new THREE.Group(); pivot.position.set(x, r - PHYS.REST_HEIGHT, z * (meta.w / 2 - 2));
@@ -4849,6 +4898,8 @@ function buildCar(car) {
     const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, lo.wheels === 'offroad' ? 16 : 12, 18), tireMat); tire.rotation.x = Math.PI / 2; spin.add(tire);
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.62, r * 0.62, 13, lo.wheels === 'star' ? 5 : 10), rimMat); rim.rotation.x = Math.PI / 2; spin.add(rim);
     const spoke = new THREE.Mesh(new THREE.BoxGeometry(r * 1.1, r * 0.2, 13.5), tireMat); spin.add(spoke);
+    for (let sk = 1; sk < 4; sk++) { const sp2 = new THREE.Mesh(new THREE.BoxGeometry(r * 1.1, r * 0.16, 13.5), rimMat); sp2.rotation.z = sk * Math.PI / 4; spin.add(sp2); }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.22, r * 0.22, 14, 8), rimMat); hub.rotation.x = Math.PI / 2; spin.add(hub);
     model.add(pivot);
     wheels.push({ pivot, spin, front: x > 0 });
   }
@@ -4884,6 +4935,14 @@ function addTopper(model, t, x0, x1, y, accent, team) {
   if (t === 'propeller') { const c = new THREE.Mesh(new THREE.SphereGeometry(12, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(TEAM_COLORS[team].light)); g.add(c); const p = new THREE.Mesh(new THREE.BoxGeometry(36, 1.5, 5), M(0xff3030)); p.position.y = 14; p.userData.spin = true; g.add(p); g.userData.prop = p; }
   if (t === 'cone') { const c = new THREE.Mesh(new THREE.ConeGeometry(10, 28, 12), M(0xff7a1a)); c.position.y = 14; g.add(c); const s = new THREE.Mesh(new THREE.CylinderGeometry(6.6, 7.6, 5, 12), M(0xffffff)); s.position.y = 14; g.add(s); }
   if (t === 'horns') for (const z of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(4, 18, 8), M(0xcc1111)); h.position.set(0, 8, z * 12); h.rotation.x = z * 0.4; g.add(h); }
+  if (t === 'antlers') for (const z of [-1, 1]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 20, 5), M(0x8a5a2a)); b.position.set(0, 10, z * 6); b.rotation.z = z * 0.5; g.add(b); for (let i = 0; i < 3; i++) { const t2 = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 8, 5), M(0x8a5a2a)); t2.position.set(0, 10 + i * 5, z * (10 + i * 2)); t2.rotation.x = z * 0.9; g.add(t2); } }
+  if (t === 'mohawk') for (let i = 0; i < 7; i++) { const s = new THREE.Mesh(new THREE.ConeGeometry(3, 8 + Math.sin(i) * 3, 4), M(0xff3b7a)); s.position.set((i - 3) * 5, 6, 0); g.add(s); }
+  if (t === 'star') { const s = new THREE.Mesh(new THREE.OctahedronGeometry(11), M(0xffd23a, 0x553300)); s.position.y = 10; s.scale.z = 0.4; g.add(s); }
+  if (t === 'flower') { const c = new THREE.Mesh(new THREE.SphereGeometry(5, 8, 6), M(0xffd23a)); c.position.y = 10; g.add(c); for (let i = 0; i < 6; i++) { const pl = new THREE.Mesh(new THREE.SphereGeometry(5, 8, 6), M(0xff5fb6)); pl.position.set(Math.cos(i * 1.047) * 9, 10, Math.sin(i * 1.047) * 9); pl.scale.set(1, 0.4, 1); g.add(pl); } }
+  if (t === 'cube') { const c = new THREE.Mesh(new THREE.BoxGeometry(16, 16, 16), M(TEAM_COLORS[team].main, TEAM_COLORS[team].main)); c.position.y = 12; c.rotation.set(0.4, 0.4, 0); g.add(c); }
+  if (t === 'pumpkin') { const c = new THREE.Mesh(new THREE.SphereGeometry(12, 12, 10), M(0xff7a1a)); c.position.y = 10; c.scale.y = 0.85; g.add(c); const st = new THREE.Mesh(new THREE.CylinderGeometry(2, 3, 6, 5), M(0x3a7a3c)); st.position.y = 20; g.add(st); }
+  if (t === 'sombrero') { const br = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 2, 16), M(0xd9a441)); br.position.y = 6; g.add(br); const cr = new THREE.Mesh(new THREE.CylinderGeometry(8, 10, 12, 16), M(0xd9a441)); cr.position.y = 12; g.add(cr); }
+  if (t === 'fin') { const f = new THREE.Mesh(new THREE.ConeGeometry(10, 22, 3), M(TEAM_COLORS[team].light)); f.position.y = 12; f.rotation.y = Math.PI / 2; f.scale.z = 0.3; g.add(f); }
   model.userData.topper = g;
 }
 function addAntenna(model, t, x, y, z, team) {
@@ -4897,6 +4956,15 @@ function addAntenna(model, t, x, y, z, team) {
   if (t === 'star') top.add(new THREE.Mesh(new THREE.OctahedronGeometry(8), new THREE.MeshBasicMaterial({ color: 0xffd23a })));
   if (t === 'heart') top.add(new THREE.Mesh(new THREE.SphereGeometry(7, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff3b7a })));
   if (t === 'bolt') top.add(new THREE.Mesh(new THREE.ConeGeometry(5, 16, 4), new THREE.MeshBasicMaterial({ color: 0xffe23a })));
+  if (t === 'diamond') top.add(new THREE.Mesh(new THREE.OctahedronGeometry(7), new THREE.MeshStandardMaterial({ color: 0x9fe8ff, metalness: 0.6, roughness: 0.1 })));
+  if (t === 'skull') { top.add(new THREE.Mesh(new THREE.SphereGeometry(7, 10, 8), new THREE.MeshStandardMaterial({ color: 0xf0f0e8 }))); const j = new THREE.Mesh(new THREE.BoxGeometry(8, 4, 6), new THREE.MeshStandardMaterial({ color: 0xf0f0e8 })); j.position.y = -6; top.add(j); }
+  if (t === 'cherry') for (const x of [-4, 4]) { const m = new THREE.Mesh(new THREE.SphereGeometry(5, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd0202a })); m.position.set(x, -4, 0); top.add(m); }
+  if (t === 'ring') top.add(new THREE.Mesh(new THREE.TorusGeometry(6, 2, 8, 16), new THREE.MeshStandardMaterial({ color: 0xffc83a, metalness: 0.9, roughness: 0.2 })));
+  if (t === 'pennant') { const f = new THREE.Mesh(new THREE.PlaneGeometry(20, 10), new THREE.MeshBasicMaterial({ color: tc.light, side: THREE.DoubleSide })); f.position.set(-10, -4, 0); top.add(f); }
+  if (t === 'dice') { const d = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshStandardMaterial({ color: 0xffffff })); d.rotation.set(0.5, 0.5, 0); top.add(d); }
+  if (t === 'note') top.add(new THREE.Mesh(new THREE.SphereGeometry(5, 8, 6), new THREE.MeshBasicMaterial({ color: 0x111111 })));
+  if (t === 'spiral') for (let i = 0; i < 14; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(1.8, 6, 5), new THREE.MeshBasicMaterial({ color: tc.main })); const a = i * 0.6; b.position.set(Math.cos(a) * 5, i * 1.4 - 10, Math.sin(a) * 5); top.add(b); }
+  if (t === 'crown') for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(new THREE.ConeGeometry(2, 7, 4), new THREE.MeshStandardMaterial({ color: 0xffd23a, emissive: 0x553300 })); s.position.set((i - 2) * 3.2, 0, 0); top.add(s); }
   model.userData.antenna = g;
 }
 
@@ -5220,6 +5288,13 @@ const FX = {
             case 'smoke': N.emit(jx, jy, jz, vx * 0.4, vy * 0.4 + 40, vz * 0.4, 1.2, 20, 0.15, 0.15, 0.17, { grow: 60, alpha: 0.7, drag: 1.5 }); break;
             case 'hearts': A.emit(jx, jy, jz, vx, vy + 40, vz, 0.6, 22, 1, 0.3, 0.55, { grow: -10 }); break;
             case 'flames': A.emit(jx, jy, jz, vx, vy, vz, 0.32, 34, 1, rand(0.3, 0.7), 0.1, { grow: -50 }); break;
+            case 'plasma': { _fc.setHSL((game.time * 0.3 + car.id * 0.1) % 1, 1, 0.6); A.emit(jx, jy, jz, vx, vy, vz, 0.4, 24, _fc.r, _fc.g, _fc.b, { grow: -30 }); break; }
+            case 'snow': N.emit(jx, jy, jz, vx * 0.4, vy * 0.4 + 30, vz * 0.4, 1.1, rand(8, 18), 0.9, 0.97, 1, { grav: 120, alpha: 0.8, drag: 2 }); break;
+            case 'confetti': { _fc.setHSL(Math.random(), 1, 0.6); A.emit(jx, jy, jz, vx + rand(-120, 120), vy + rand(0, 160), vz + rand(-120, 120), 0.8, 16, _fc.r, _fc.g, _fc.b, { grav: 300, drag: 1.5 }); break; }
+            case 'sparkle': A.emit(jx, jy, jz, vx + rand(-250, 250), vy + rand(-120, 260), vz + rand(-250, 250), 0.45, 6, 1, 1, 0.8, { drag: 1 }); break;
+            case 'void': A.emit(jx, jy, jz, vx, vy, vz, 0.5, 30, 0.45, 0.15, 0.6, { grow: -20, alpha: 0.9 }); break;
+            case 'ghost': N.emit(jx, jy, jz, vx * 0.5, vy * 0.5 + 40, vz * 0.5, 1.0, 24, 0.7, 0.85, 1, { grow: 40, alpha: 0.4, drag: 1.5 }); break;
+            case 'inferno': A.emit(jx, jy, jz, vx, vy, vz, 0.5, 40, 1, rand(0.15, 0.4), 0.05, { grow: -40 }); break;
             default: A.emit(jx, jy, jz, vx, vy, vz, 0.25, 26, 1, rand(0.5, 0.8), 0.2, { grow: -60 });
           }
         }
@@ -5346,6 +5421,8 @@ const FX = {
     _fc.set(tc.main); const c1 = [_fc.r, _fc.g, _fc.b];
     _fc.set(tc.light); const c2 = [_fc.r, _fc.g, _fc.b];
     R.cam.shake = 1.2;
+    this.flash(p, 0xffffff, 420, 0.55);
+    this.ring(p, tc.light, 1600, 0.6, Math.max(20, p.y));
     switch (style) {
       case 'fireworks':
         for (let k = 0; k < 6; k++) {
@@ -5371,6 +5448,50 @@ const FX = {
         this.flash(p, 0xffffff, 1600, 0.8);
         this.flash(p, 0xffd060, 2400, 1.2);
         this.burst(A, p, 400, 3200, 1.4, 30, [1, 0.85, 0.4], { drag: 2 });
+        break;
+      case 'blackhole':
+        this.flash(p, 0x6a3cff, 700, 0.5);
+        for (let k = 0; k < 40; k++) { const a = k / 40 * Math.PI * 2, rr = 900; A.emit(p.x + Math.cos(a) * rr, p.y + 300, p.z + Math.sin(a) * rr, -Math.cos(a) * 1600, -200, -Math.sin(a) * 1600, 0.6, 18, 0.6, 0.3, 1, { drag: 0.5 }); }
+        setTimeout(() => { this.flash(p, 0xffffff, 1400, 0.9); this.burst(A, p, 300, 3000, 1.2, 26, [1, 0.9, 1], { drag: 2 }); this.ring(p, 0x9a7dff, 3000, 0.9, Math.max(20, p.y)); }, 450);
+        break;
+      case 'nuke':
+        this.flash(p, 0xffffff, 1800, 1.1);
+        this.flash(p, 0xffb020, 2600, 1.4);
+        this.burst(A, p, 220, 2600, 1.0, 40, [1, 0.8, 0.3], { grav: -300, drag: 1.5 });
+        this.burst(N, p, 120, 1400, 2.6, 120, [0.2, 0.2, 0.22], { grav: -140, grow: 120, alpha: 0.6, drag: 1 });
+        for (let k = 0; k < 4; k++) setTimeout(() => this.ring(p, 0xffd060, 3800, 1.0, 20 + k * 40), k * 180);
+        R.cam.shake = 1.6;
+        break;
+      case 'rainbow':
+        for (let k = 0; k < 7; k++) { _fc.setHSL(k / 7, 1, 0.55); const hx = (Math.round(_fc.r * 255) << 16) | (Math.round(_fc.g * 255) << 8) | Math.round(_fc.b * 255); setTimeout(() => this.ring(p, hx, 2600, 0.8, 20 + k * 22), k * 90); }
+        this.burst(A, p, 360, 2400, 1.2, 26, () => { _fc.setHSL(Math.random(), 1, 0.6); return [_fc.r, _fc.g, _fc.b]; }, { drag: 2, grav: 200 });
+        this.flash(p, 0xffffff, 500, 0.4);
+        break;
+      case 'geyser':
+        for (let k = 0; k < 24; k++) setTimeout(() => this.burst(A, tmpV(p.x + rand(-60, 60), 0, p.z + rand(-60, 60)).clone(), 30, 1800, 1.1, 14, [0.5, 0.85, 1], { grav: 900, drag: 0.6 }), k * 40);
+        this.ring(p, 0x8fd8ff, 2200, 0.7, 20);
+        break;
+      case 'meteor':
+        for (let k = 0; k < 10; k++) { const q = tmpV(p.x + rand(-500, 500), p.y + rand(900, 1600), p.z + rand(-500, 500)).clone(); setTimeout(() => { this.beam(q, p.clone(), 0xff6a1a); this.burst(A, q, 20, 400, 0.6, 10, [1, 0.5, 0.1], { grav: 1200 }); }, k * 60); }
+        setTimeout(() => { this.flash(p, 0xff8a2b, 900, 0.7); this.burst(A, p, 200, 2200, 0.9, 30, [1, 0.5, 0.15], { drag: 2 }); R.cam.shake = 1.4; }, 650);
+        break;
+      case 'disco':
+        for (let k = 0; k < 10; k++) { _fc.setHSL(Math.random(), 1, 0.6); const hx = (Math.round(_fc.r * 255) << 16) | (Math.round(_fc.g * 255) << 8) | Math.round(_fc.b * 255), col = [_fc.r, _fc.g, _fc.b]; setTimeout(() => { this.flash(p, hx, 180, 0.4); this.burst(A, tmpV(p.x + rand(-300, 300), p.y + rand(50, 500), p.z + rand(-300, 300)).clone(), 60, 1200, 1.0, 16, col, { grav: 150, drag: 2 }); }, k * 110); }
+        break;
+      case 'frost':
+        this.flash(p, 0xbfeaff, 900, 0.4);
+        this.burst(N, p, 300, 2000, 2.4, 16, [0.8, 0.95, 1], { grav: 120, drag: 2.5, alpha: 0.8 });
+        for (let k = 0; k < 3; k++) setTimeout(() => this.ring(p, 0xbfeaff, 2600, 0.8, 20), k * 160);
+        break;
+      case 'vortex':
+        for (let k = 0; k < 60; k++) { const a = k * 0.4, rr = 40 + k * 14; A.emit(p.x + Math.cos(a) * rr, p.y + k * 10, p.z + Math.sin(a) * rr, -Math.sin(a) * 400, 120, Math.cos(a) * 400, 1.0, 16, c2[0], c2[1], c2[2], { drag: 1 }); }
+        this.flash(p, tc.light, 700, 0.4);
+        break;
+      case 'phoenix':
+        this.flash(p, 0xff7a1a, 900, 0.6);
+        this.burst(A, p, 260, 2200, 1.2, 28, (i) => (i % 2 ? [1, 0.7, 0.1] : [1, 0.3, 0.05]), { grav: -200, drag: 1.5 });
+        for (let k = 0; k < 2; k++) setTimeout(() => this.burst(A, p, 120, 1600, 1.0, 18, [1, 0.6, 0.1], { grav: -120, drag: 1 }), k * 160);
+        this.ring(p, 0xff9a3a, 2400, 0.8, Math.max(20, p.y));
         break;
       default:
         this.flash(p, tc.light, 1100, 0.5);
@@ -5987,6 +6108,7 @@ const UI = {
         this.btn('PROFILE', () => this.show('profile'), '', 'Stats & rank'),
         this.btn('SETTINGS', () => this.show('settings'), '', 'Camera, controls, audio'),
         this.btn('HOW TO PLAY', () => this.show('howto'), '', 'Controls & mechanics'),
+        this.btn('FULLSCREEN', () => toggleFullscreen(), '', 'Fill the screen'),
       ),
       card,
     );
@@ -6205,13 +6327,10 @@ const UI = {
         return;
       }
       for (const [k, name] of Object.entries(ITEMS[cat])) {
-        const owned = P.unlocked[cat].includes(k);
-        const rar = itemRarity(cat, k);
         const isNew = P.newItems.includes(cat + ':' + k);
-        grid.append(h('button', { class: 'gitem ' + (P.car[cat] === k ? 'on ' : '') + (owned ? '' : 'locked'), style: `--rar:${RARITY_COLORS[rar]}`, onclick: () => {
-          if (!owned) { Sound.play('back'); this.toast('Locked — level up to earn item drops'); return; }
+        grid.append(h('button', { class: 'gitem ' + (P.car[cat] === k ? 'on' : ''), onclick: () => {
           P.car[cat] = k; P.newItems = P.newItems.filter(x => x !== cat + ':' + k); saveProfile(); Garage.refresh(); render(); Sound.play('click');
-        } }, h('span', null, name), h('small', null, owned ? RARITY[rar] : '🔒 ' + RARITY[rar]), isNew ? h('em', null, 'NEW') : null));
+        } }, h('span', null, name), isNew ? h('em', null, 'NEW') : null));
       }
     };
     render();
@@ -6290,8 +6409,9 @@ const UI = {
     const list = h('div', { class: 'pmembers' }, ms.map(m => h('div', { class: 'pmem t' + (m.presence.team === 1 ? 1 : 0) },
       h('b', null, String(m.presence.name || 'Player').slice(0, 16)),
       h('small', null, (m.presence.host ? 'Party leader' : 'Player') + (m.isMe && m.sameTab ? ' · you' : '')))));
+    const onTeam = (t) => ms.filter(m => !(m.isMe && m.sameTab) && (m.presence.team === 1 ? 1 : 0) === t).length;
     const teamBtns = h('div', { class: 'field' }, h('label', null, 'Your team'), h('div', { class: 'seg' },
-      [[0, 'Blue'], [1, 'Orange']].map(([t, n]) => h('button', { class: N.myTeam === t ? 'on' : '', onclick: () => { Sound.play('click'); N.setTeam(t); } }, n))));
+      [[0, 'Blue'], [1, 'Orange']].map(([t, n]) => h('button', { class: N.myTeam === t ? 'on' : '', onclick: () => { Sound.play('click'); if (N.myTeam !== t && onTeam(t) >= (S.size || 1)) { this.toast(n + ' is already full'); return; } N.setTeam(t); } }, n))));
     const seg = (label, key, opts) => h('div', { class: 'field' }, h('label', null, label), h('div', { class: 'seg' },
       opts.map(([v, t]) => h('button', { class: S[key] === v ? 'on' : '', disabled: !N.isHost, onclick: () => { Sound.play('click'); N.setSetting(key, v); this.show('party'); } }, t))));
     const mapSel = h('select', { disabled: !N.isHost, onchange: (e) => N.setSetting('map', e.target.value) },
@@ -6365,6 +6485,7 @@ const UI = {
       h('button', { class: 'hbtn', onclick: () => pauseGame(), 'aria-label': 'Pause' }, '❚❚'),
       h('button', { class: 'hbtn', onclick: () => this.toggleQuick(), 'aria-label': 'Quick chat' }, '💬'),
       h('button', { class: 'hbtn', onpointerdown: () => this.showBoard(true), onpointerup: () => this.showBoard(false), onpointerleave: () => this.showBoard(false), 'aria-label': 'Scoreboard' }, '☰'),
+      h('button', { class: 'hbtn', onclick: () => toggleFullscreen(), 'aria-label': 'Fullscreen' }, '⛶'),
     );
     const fpb = (label, key, fn) => h('button', { class: 'hbtn wide', onclick: () => CUR.game && CUR.game[fn]() }, h('b', { class: 'padkey' }, key), ' ' + label);
     H.fp = h('div', { class: 'fpbtns' },
@@ -7005,6 +7126,7 @@ function finishMatchProgress(g) {
 }
 
 function rollDrop() {
+  return null; // everything is open — nothing to earn
   const P = Profile;
   const locked = [];
   for (const cat of Object.keys(ITEMS)) for (const k of Object.keys(ITEMS[cat])) if (!(P.unlocked[cat] || []).includes(k)) locked.push([cat, k]);

@@ -95,6 +95,7 @@ const UI = {
         this.btn('PROFILE', () => this.show('profile'), '', 'Stats & rank'),
         this.btn('SETTINGS', () => this.show('settings'), '', 'Camera, controls, audio'),
         this.btn('HOW TO PLAY', () => this.show('howto'), '', 'Controls & mechanics'),
+        this.btn('FULLSCREEN', () => toggleFullscreen(), '', 'Fill the screen'),
       ),
       card,
     );
@@ -313,13 +314,10 @@ const UI = {
         return;
       }
       for (const [k, name] of Object.entries(ITEMS[cat])) {
-        const owned = P.unlocked[cat].includes(k);
-        const rar = itemRarity(cat, k);
         const isNew = P.newItems.includes(cat + ':' + k);
-        grid.append(h('button', { class: 'gitem ' + (P.car[cat] === k ? 'on ' : '') + (owned ? '' : 'locked'), style: `--rar:${RARITY_COLORS[rar]}`, onclick: () => {
-          if (!owned) { Sound.play('back'); this.toast('Locked — level up to earn item drops'); return; }
+        grid.append(h('button', { class: 'gitem ' + (P.car[cat] === k ? 'on' : ''), onclick: () => {
           P.car[cat] = k; P.newItems = P.newItems.filter(x => x !== cat + ':' + k); saveProfile(); Garage.refresh(); render(); Sound.play('click');
-        } }, h('span', null, name), h('small', null, owned ? RARITY[rar] : '🔒 ' + RARITY[rar]), isNew ? h('em', null, 'NEW') : null));
+        } }, h('span', null, name), isNew ? h('em', null, 'NEW') : null));
       }
     };
     render();
@@ -398,8 +396,9 @@ const UI = {
     const list = h('div', { class: 'pmembers' }, ms.map(m => h('div', { class: 'pmem t' + (m.presence.team === 1 ? 1 : 0) },
       h('b', null, String(m.presence.name || 'Player').slice(0, 16)),
       h('small', null, (m.presence.host ? 'Party leader' : 'Player') + (m.isMe && m.sameTab ? ' · you' : '')))));
+    const onTeam = (t) => ms.filter(m => !(m.isMe && m.sameTab) && (m.presence.team === 1 ? 1 : 0) === t).length;
     const teamBtns = h('div', { class: 'field' }, h('label', null, 'Your team'), h('div', { class: 'seg' },
-      [[0, 'Blue'], [1, 'Orange']].map(([t, n]) => h('button', { class: N.myTeam === t ? 'on' : '', onclick: () => { Sound.play('click'); N.setTeam(t); } }, n))));
+      [[0, 'Blue'], [1, 'Orange']].map(([t, n]) => h('button', { class: N.myTeam === t ? 'on' : '', onclick: () => { Sound.play('click'); if (N.myTeam !== t && onTeam(t) >= (S.size || 1)) { this.toast(n + ' is already full'); return; } N.setTeam(t); } }, n))));
     const seg = (label, key, opts) => h('div', { class: 'field' }, h('label', null, label), h('div', { class: 'seg' },
       opts.map(([v, t]) => h('button', { class: S[key] === v ? 'on' : '', disabled: !N.isHost, onclick: () => { Sound.play('click'); N.setSetting(key, v); this.show('party'); } }, t))));
     const mapSel = h('select', { disabled: !N.isHost, onchange: (e) => N.setSetting('map', e.target.value) },
@@ -473,6 +472,7 @@ const UI = {
       h('button', { class: 'hbtn', onclick: () => pauseGame(), 'aria-label': 'Pause' }, '❚❚'),
       h('button', { class: 'hbtn', onclick: () => this.toggleQuick(), 'aria-label': 'Quick chat' }, '💬'),
       h('button', { class: 'hbtn', onpointerdown: () => this.showBoard(true), onpointerup: () => this.showBoard(false), onpointerleave: () => this.showBoard(false), 'aria-label': 'Scoreboard' }, '☰'),
+      h('button', { class: 'hbtn', onclick: () => toggleFullscreen(), 'aria-label': 'Fullscreen' }, '⛶'),
     );
     const fpb = (label, key, fn) => h('button', { class: 'hbtn wide', onclick: () => CUR.game && CUR.game[fn]() }, h('b', { class: 'padkey' }, key), ' ' + label);
     H.fp = h('div', { class: 'fpbtns' },

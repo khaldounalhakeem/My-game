@@ -21,8 +21,8 @@ console.log('built', (full.length / 1024).toFixed(0) + ' KB');
 
 // App Store build (app/www/index.html): same game, with names that belong to other companies replaced
 const store = full
-  .replace("octane: 'Octane', dominus: 'Dominus', fennec: 'Fennec'", "octane: 'Comet', dominus: 'Baron', fennec: 'Fox'")
-  .replace(/'Octane'/g, "'Comet'").replace(/'Dominus'/g, "'Baron'").replace(/'Fennec'/g, "'Fox'")
+  .replace("octane: 'Octane', dominus: 'Dominus', fennec: 'Fennec'", "octane: 'Arrow', dominus: 'Baron', fennec: 'Fox'")
+  .replace(/'Octane'/g, "'Arrow'").replace(/'Dominus'/g, "'Baron'").replace(/'Fennec'/g, "'Fox'")
   .replace(/'Breakout'/g, "'Blade'").replace(/'Plank'/g, "'Wedge'").replace(/'Merc'/g, "'Bulwark'")
   .replace(/Same as Rocket League: /g, 'Classic layout: ')
   .replace(/Rocket League/g, 'the classic game').replace(/[Pp]syonix/g, 'classic')

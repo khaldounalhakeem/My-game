@@ -129,6 +129,13 @@ const FX = {
             case 'smoke': N.emit(jx, jy, jz, vx * 0.4, vy * 0.4 + 40, vz * 0.4, 1.2, 20, 0.15, 0.15, 0.17, { grow: 60, alpha: 0.7, drag: 1.5 }); break;
             case 'hearts': A.emit(jx, jy, jz, vx, vy + 40, vz, 0.6, 22, 1, 0.3, 0.55, { grow: -10 }); break;
             case 'flames': A.emit(jx, jy, jz, vx, vy, vz, 0.32, 34, 1, rand(0.3, 0.7), 0.1, { grow: -50 }); break;
+            case 'plasma': { _fc.setHSL((game.time * 0.3 + car.id * 0.1) % 1, 1, 0.6); A.emit(jx, jy, jz, vx, vy, vz, 0.4, 24, _fc.r, _fc.g, _fc.b, { grow: -30 }); break; }
+            case 'snow': N.emit(jx, jy, jz, vx * 0.4, vy * 0.4 + 30, vz * 0.4, 1.1, rand(8, 18), 0.9, 0.97, 1, { grav: 120, alpha: 0.8, drag: 2 }); break;
+            case 'confetti': { _fc.setHSL(Math.random(), 1, 0.6); A.emit(jx, jy, jz, vx + rand(-120, 120), vy + rand(0, 160), vz + rand(-120, 120), 0.8, 16, _fc.r, _fc.g, _fc.b, { grav: 300, drag: 1.5 }); break; }
+            case 'sparkle': A.emit(jx, jy, jz, vx + rand(-250, 250), vy + rand(-120, 260), vz + rand(-250, 250), 0.45, 6, 1, 1, 0.8, { drag: 1 }); break;
+            case 'void': A.emit(jx, jy, jz, vx, vy, vz, 0.5, 30, 0.45, 0.15, 0.6, { grow: -20, alpha: 0.9 }); break;
+            case 'ghost': N.emit(jx, jy, jz, vx * 0.5, vy * 0.5 + 40, vz * 0.5, 1.0, 24, 0.7, 0.85, 1, { grow: 40, alpha: 0.4, drag: 1.5 }); break;
+            case 'inferno': A.emit(jx, jy, jz, vx, vy, vz, 0.5, 40, 1, rand(0.15, 0.4), 0.05, { grow: -40 }); break;
             default: A.emit(jx, jy, jz, vx, vy, vz, 0.25, 26, 1, rand(0.5, 0.8), 0.2, { grow: -60 });
           }
         }
@@ -255,6 +262,8 @@ const FX = {
     _fc.set(tc.main); const c1 = [_fc.r, _fc.g, _fc.b];
     _fc.set(tc.light); const c2 = [_fc.r, _fc.g, _fc.b];
     R.cam.shake = 1.2;
+    this.flash(p, 0xffffff, 420, 0.55);
+    this.ring(p, tc.light, 1600, 0.6, Math.max(20, p.y));
     switch (style) {
       case 'fireworks':
         for (let k = 0; k < 6; k++) {
@@ -280,6 +289,50 @@ const FX = {
         this.flash(p, 0xffffff, 1600, 0.8);
         this.flash(p, 0xffd060, 2400, 1.2);
         this.burst(A, p, 400, 3200, 1.4, 30, [1, 0.85, 0.4], { drag: 2 });
+        break;
+      case 'blackhole':
+        this.flash(p, 0x6a3cff, 700, 0.5);
+        for (let k = 0; k < 40; k++) { const a = k / 40 * Math.PI * 2, rr = 900; A.emit(p.x + Math.cos(a) * rr, p.y + 300, p.z + Math.sin(a) * rr, -Math.cos(a) * 1600, -200, -Math.sin(a) * 1600, 0.6, 18, 0.6, 0.3, 1, { drag: 0.5 }); }
+        setTimeout(() => { this.flash(p, 0xffffff, 1400, 0.9); this.burst(A, p, 300, 3000, 1.2, 26, [1, 0.9, 1], { drag: 2 }); this.ring(p, 0x9a7dff, 3000, 0.9, Math.max(20, p.y)); }, 450);
+        break;
+      case 'nuke':
+        this.flash(p, 0xffffff, 1800, 1.1);
+        this.flash(p, 0xffb020, 2600, 1.4);
+        this.burst(A, p, 220, 2600, 1.0, 40, [1, 0.8, 0.3], { grav: -300, drag: 1.5 });
+        this.burst(N, p, 120, 1400, 2.6, 120, [0.2, 0.2, 0.22], { grav: -140, grow: 120, alpha: 0.6, drag: 1 });
+        for (let k = 0; k < 4; k++) setTimeout(() => this.ring(p, 0xffd060, 3800, 1.0, 20 + k * 40), k * 180);
+        R.cam.shake = 1.6;
+        break;
+      case 'rainbow':
+        for (let k = 0; k < 7; k++) { _fc.setHSL(k / 7, 1, 0.55); const hx = (Math.round(_fc.r * 255) << 16) | (Math.round(_fc.g * 255) << 8) | Math.round(_fc.b * 255); setTimeout(() => this.ring(p, hx, 2600, 0.8, 20 + k * 22), k * 90); }
+        this.burst(A, p, 360, 2400, 1.2, 26, () => { _fc.setHSL(Math.random(), 1, 0.6); return [_fc.r, _fc.g, _fc.b]; }, { drag: 2, grav: 200 });
+        this.flash(p, 0xffffff, 500, 0.4);
+        break;
+      case 'geyser':
+        for (let k = 0; k < 24; k++) setTimeout(() => this.burst(A, tmpV(p.x + rand(-60, 60), 0, p.z + rand(-60, 60)).clone(), 30, 1800, 1.1, 14, [0.5, 0.85, 1], { grav: 900, drag: 0.6 }), k * 40);
+        this.ring(p, 0x8fd8ff, 2200, 0.7, 20);
+        break;
+      case 'meteor':
+        for (let k = 0; k < 10; k++) { const q = tmpV(p.x + rand(-500, 500), p.y + rand(900, 1600), p.z + rand(-500, 500)).clone(); setTimeout(() => { this.beam(q, p.clone(), 0xff6a1a); this.burst(A, q, 20, 400, 0.6, 10, [1, 0.5, 0.1], { grav: 1200 }); }, k * 60); }
+        setTimeout(() => { this.flash(p, 0xff8a2b, 900, 0.7); this.burst(A, p, 200, 2200, 0.9, 30, [1, 0.5, 0.15], { drag: 2 }); R.cam.shake = 1.4; }, 650);
+        break;
+      case 'disco':
+        for (let k = 0; k < 10; k++) { _fc.setHSL(Math.random(), 1, 0.6); const hx = (Math.round(_fc.r * 255) << 16) | (Math.round(_fc.g * 255) << 8) | Math.round(_fc.b * 255), col = [_fc.r, _fc.g, _fc.b]; setTimeout(() => { this.flash(p, hx, 180, 0.4); this.burst(A, tmpV(p.x + rand(-300, 300), p.y + rand(50, 500), p.z + rand(-300, 300)).clone(), 60, 1200, 1.0, 16, col, { grav: 150, drag: 2 }); }, k * 110); }
+        break;
+      case 'frost':
+        this.flash(p, 0xbfeaff, 900, 0.4);
+        this.burst(N, p, 300, 2000, 2.4, 16, [0.8, 0.95, 1], { grav: 120, drag: 2.5, alpha: 0.8 });
+        for (let k = 0; k < 3; k++) setTimeout(() => this.ring(p, 0xbfeaff, 2600, 0.8, 20), k * 160);
+        break;
+      case 'vortex':
+        for (let k = 0; k < 60; k++) { const a = k * 0.4, rr = 40 + k * 14; A.emit(p.x + Math.cos(a) * rr, p.y + k * 10, p.z + Math.sin(a) * rr, -Math.sin(a) * 400, 120, Math.cos(a) * 400, 1.0, 16, c2[0], c2[1], c2[2], { drag: 1 }); }
+        this.flash(p, tc.light, 700, 0.4);
+        break;
+      case 'phoenix':
+        this.flash(p, 0xff7a1a, 900, 0.6);
+        this.burst(A, p, 260, 2200, 1.2, 28, (i) => (i % 2 ? [1, 0.7, 0.1] : [1, 0.3, 0.05]), { grav: -200, drag: 1.5 });
+        for (let k = 0; k < 2; k++) setTimeout(() => this.burst(A, p, 120, 1600, 1.0, 18, [1, 0.6, 0.1], { grav: -120, drag: 1 }), k * 160);
+        this.ring(p, 0xff9a3a, 2400, 0.8, Math.max(20, p.y));
         break;
       default:
         this.flash(p, tc.light, 1100, 0.5);

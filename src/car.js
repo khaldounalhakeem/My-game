@@ -14,6 +14,12 @@ const BODIES = {
   wedge: { name: 'Wedge', type: 'Plank', l: 128.82, w: 84.67, h: 29.39, ox: 9.01, oy: 12.09, wf: 50, wb: -35, rf: 12.5, rb: 14 },
   hybrid: { name: 'Hybrid X', type: 'Hybrid', l: 127.02, w: 82.19, h: 34.16, ox: 13.88, oy: 20.75, wf: 54, wb: -36, rf: 13, rb: 15 },
   tank: { name: 'Bulwark', type: 'Merc', l: 120.72, w: 76.71, h: 41.66, ox: 13.88, oy: 20.75, wf: 49, wb: -35, rf: 14, rb: 15.5 },
+  viper: { name: 'Viper', type: 'Dominus', l: 129.5, w: 82.0, h: 30.5, ox: 9.5, oy: 14.0, wf: 52, wb: -35, rf: 12.5, rb: 14 },
+  comet: { name: 'Comet', type: 'Hybrid', l: 124.0, w: 83.0, h: 33.5, ox: 13.0, oy: 19.5, wf: 52, wb: -35, rf: 12.5, rb: 14.5 },
+  titan: { name: 'Titan', type: 'Merc', l: 122.0, w: 80.0, h: 40.0, ox: 13.0, oy: 20.0, wf: 50, wb: -35, rf: 14, rb: 15.5 },
+  raptor: { name: 'Raptor', type: 'Breakout', l: 131.0, w: 80.0, h: 30.0, ox: 12.0, oy: 12.0, wf: 51, wb: -35, rf: 13, rb: 15 },
+  drift: { name: 'Drift King', type: 'Octane', l: 119.0, w: 84.0, h: 35.5, ox: 13.5, oy: 20.5, wf: 50, wb: -34, rf: 12.5, rb: 15 },
+  apex: { name: 'Apex', type: 'Plank', l: 128.0, w: 85.0, h: 29.0, ox: 9.0, oy: 12.0, wf: 50, wb: -35, rf: 12.5, rb: 14 },
 };
 
 function newControls() {

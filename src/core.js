@@ -122,3 +122,15 @@ Profile.unlocked = Object.assign({}, DEFAULT_PROFILE.unlocked, Profile.unlocked 
 for (const k of ['octane', 'dominus', 'fennec']) if (!Profile.unlocked.body.includes(k)) Profile.unlocked.body.unshift(k);
 
 function xpForLevel(l) { return 600 + l * 150; }
+function toggleFullscreen() {
+  try {
+    const d = document, el = d.documentElement;
+    if (!d.fullscreenElement && !d.webkitFullscreenElement) {
+      const req = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen;
+      if (req) req.call(el);
+    } else {
+      const ex = d.exitFullscreen || d.webkitExitFullscreen;
+      if (ex) ex.call(d);
+    }
+  } catch (e) { /* fullscreen may be blocked inside an embed */ }
+}

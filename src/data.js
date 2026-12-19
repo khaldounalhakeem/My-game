@@ -27,20 +27,23 @@ const PAINTS = [
   { name: 'Team', hex: null }, { name: 'Crimson', hex: 0xd0202a }, { name: 'Lime', hex: 0x7fe02a }, { name: 'Purple', hex: 0x8a3cff },
   { name: 'Black', hex: 0x1b1d22 }, { name: 'Titanium White', hex: 0xf4f4f0 }, { name: 'Cobalt', hex: 0x2948d6 }, { name: 'Sky Blue', hex: 0x5cc8ff },
   { name: 'Saffron', hex: 0xf2c814 }, { name: 'Forest Green', hex: 0x1f7a3c }, { name: 'Pink', hex: 0xff5fb6 }, { name: 'Burnt Sienna', hex: 0x9a4a1e },
+  { name: 'Teal', hex: 0x13b6a6 }, { name: 'Magenta', hex: 0xd6209c }, { name: 'Charcoal', hex: 0x30343c },
 ];
 const ACCENTS = [0xeeeeee, 0x111111, 0xf2c814, 0x00e0ff, 0xff2bd0, 0x7fe02a, 0xff3030, 0x9a5cff];
 
 const ITEMS = {
-  body: { octane: 'Octane', dominus: 'Dominus', fennec: 'Fennec', striker: 'Striker', phantom: 'Phantom', blade: 'Blade', wedge: 'Wedge', hybrid: 'Hybrid X', tank: 'Bulwark' },
-  decal: { none: 'None', stripes: 'Racing Stripes', flames: 'Flames', tiger: 'Tiger', checker: 'Checkered', lightning: 'Lightning', dots: 'Polka', camo: 'Camo' },
-  wheels: { classic: 'Classic', spinner: 'Spinners', neon: 'Neon Rims', gold: 'Gold Rush', offroad: 'Offroad', star: 'Star Hubs' },
-  boost: { standard: 'Standard', flames: 'Hellfire', neon: 'Neon', rainbow: 'Rainbow', bubbles: 'Bubbles', ion: 'Ion Sparks', smoke: 'Smokestack', hearts: 'Lovestruck' },
-  explosion: { classic: 'Classic', fireworks: 'Fireworks', confetti: 'Confetti', lightning: 'Thunderstrike', shockwave: 'Shockwave', supernova: 'Supernova' },
-  topper: { none: 'None', cap: 'Ball Cap', crown: 'Royal Crown', halo: 'Halo', propeller: 'Propeller', cone: 'Traffic Cone', horns: 'Devil Horns' },
-  antenna: { none: 'None', flag: 'Team Flag', ball: 'Mini Ball', star: 'Gold Star', heart: 'Heart', bolt: 'Bolt' },
+  body: { octane: 'Octane', dominus: 'Dominus', fennec: 'Fennec', striker: 'Striker', phantom: 'Phantom', blade: 'Blade', wedge: 'Wedge', hybrid: 'Hybrid X', tank: 'Bulwark', viper: 'Viper', comet: 'Comet', titan: 'Titan', raptor: 'Raptor', drift: 'Drift King', apex: 'Apex' },
+  decal: { none: 'None', stripes: 'Racing Stripes', flames: 'Flames', tiger: 'Tiger', checker: 'Checkered', lightning: 'Lightning', dots: 'Polka', camo: 'Camo', hexes: 'Hex Mesh', waves: 'Waves', circuit: 'Circuit', splatter: 'Splatter', grid: 'Grid', scales: 'Dragon Scales', tribal: 'Tribal' },
+  wheels: { classic: 'Classic', spinner: 'Spinners', neon: 'Neon Rims', gold: 'Gold Rush', offroad: 'Offroad', star: 'Star Hubs', chrome: 'Chrome', carbon: 'Carbon', blades: 'Blades', lotus: 'Lotus', turbine: 'Turbine', spikes: 'Spikes', retro: 'Retro', galaxy: 'Galaxy', flame: 'Firestarter' },
+  boost: { standard: 'Standard', flames: 'Hellfire', neon: 'Neon', rainbow: 'Rainbow', bubbles: 'Bubbles', ion: 'Ion Sparks', smoke: 'Smokestack', hearts: 'Lovestruck', plasma: 'Plasma', snow: 'Snowfall', confetti: 'Party', sparkle: 'Sparkles', void: 'Void', ghost: 'Spectre', inferno: 'Inferno' },
+  explosion: { classic: 'Classic', fireworks: 'Fireworks', confetti: 'Confetti', lightning: 'Thunderstrike', shockwave: 'Shockwave', supernova: 'Supernova', blackhole: 'Black Hole', nuke: 'Nuke', rainbow: 'Rainbow', geyser: 'Geyser', meteor: 'Meteor', disco: 'Disco', frost: 'Deep Freeze', vortex: 'Vortex', phoenix: 'Phoenix' },
+  topper: { none: 'None', cap: 'Ball Cap', crown: 'Royal Crown', halo: 'Halo', propeller: 'Propeller', cone: 'Traffic Cone', horns: 'Devil Horns', antlers: 'Antlers', mohawk: 'Mohawk', star: 'Star', flower: 'Daisy', cube: 'Cube', pumpkin: 'Pumpkin', sombrero: 'Sombrero', fin: 'Shark Fin' },
+  antenna: { none: 'None', flag: 'Team Flag', ball: 'Mini Ball', star: 'Gold Star', heart: 'Heart', bolt: 'Bolt', diamond: 'Diamond', skull: 'Skull', cherry: 'Cherries', ring: 'Gold Ring', pennant: 'Pennant', dice: 'Dice', note: '8-Ball', spiral: 'Spiral', crown: 'Mini Crown' },
 };
 const RARITY = ['Common', 'Uncommon', 'Rare', 'Very Rare', 'Import', 'Exotic', 'Black Market'];
 const RARITY_COLORS = ['#c8c8c8', '#9fe06a', '#6aa8ff', '#b27dff', '#ff5a5a', '#ffd54a', '#ff3db8'];
+// every garage item is available to the player
+for (const cat in ITEMS) { if (!Array.isArray(Profile.unlocked[cat])) Profile.unlocked[cat] = []; for (const k in ITEMS[cat]) if (!Profile.unlocked[cat].includes(k)) Profile.unlocked[cat].push(k); }
 
 const QUICKCHAT = {
   Information: ['I got it!', 'Need boost!', 'Take the shot!', 'Defending...', 'Go for it!', 'Centering!', 'All yours.', 'In position.', 'Incoming!', 'Faking.', 'Bumping!', 'On your left.', 'On your right.', 'Passing!', 'Rotating back.'],

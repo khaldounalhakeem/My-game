@@ -161,6 +161,13 @@ const Net = {
         quitToMenu('party');
         return;
       }
+      // in the lobby, move me off a full team onto the open one (the leader keeps their team)
+      if (!pp || pp.phase === 'lobby') {
+        const size = pp ? pp.size : (this.settings.size || 1);
+        const my = this.myTeam === 1 ? 1 : 0;
+        const onT = (t) => ms.filter(m => !(m.isMe && m.sameTab) && (m.presence.team === 1 ? 1 : 0) === t).length;
+        if (onT(my) >= size && onT(1 - my) < size) { this.setTeam(1 - my); return; }
+      }
     }
     const host = this.isHost ? null : this.hostPeerObj();
     const pp = host ? host.presence.party : null;

@@ -293,6 +293,7 @@ function finishMatchProgress(g) {
 }
 
 function rollDrop() {
+  return null; // everything is open — nothing to earn
   const P = Profile;
   const locked = [];
   for (const cat of Object.keys(ITEMS)) for (const k of Object.keys(ITEMS[cat])) if (!(P.unlocked[cat] || []).includes(k)) locked.push([cat, k]);

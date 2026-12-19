@@ -70,7 +70,7 @@ link", a free site, etc.) and paste that link.
 - **Saving in the app** is on the device (the Claude account save only exists on claude.ai). The **save codes**
   in Profile let you move progress from the claude.ai version into the app.
 - **Online parties work in the app** (devices connect directly), including with people on the claude.ai link.
-- **Names**: the App Store version calls the Octane, Dominus and Fennec **Comet**, **Baron** and **Fox**, and
+- **Names**: the App Store version calls the Octane, Dominus and Fennec **Arrow**, **Baron** and **Fox**, and
   doesn't mention Rocket League anywhere, because Apple rejects apps that use other companies' trademarks.
   Don't add their names to the store listing either. The game's look and feel is still close to Rocket League,
   so Apple could still question it under guideline 4.1 (copycats); if that happens, the reply is that it's an

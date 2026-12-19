@@ -619,6 +619,12 @@ const CAR_SHAPES = {
   wedge: { lower: [[-62, -2], [-64, 14], [-10, 20], [60, 14], [82, 6], [82, -2]], cabin: [[-30, 19], [-18, 28], [10, 28], [30, 17]], w: 84, cw: 50, spoiler: true },
   hybrid: { lower: [[-58, -2], [-60, 20], [-34, 25], [30, 25], [70, 16], [80, 6], [78, -2]], cabin: [[-34, 25], [-20, 40], [10, 40], [32, 25]], w: 80, cw: 60, spoiler: true },
   tank: { lower: [[-56, -2], [-56, 30], [-40, 34], [44, 34], [66, 26], [70, 12], [68, -2]], cabin: [[-38, 34], [-26, 52], [18, 52], [38, 34]], w: 76, cw: 64, spoiler: false },
+  viper: { lower: [[-62, -2], [-64, 16], [-40, 21], [44, 21], [74, 13], [84, 6], [82, -2]], cabin: [[-40, 21], [-20, 33], [16, 33], [40, 21]], w: 82, cw: 58, spoiler: true },
+  comet: { lower: [[-56, -2], [-58, 19], [-32, 25], [30, 25], [68, 16], [80, 7], [78, -2]], cabin: [[-32, 25], [-18, 41], [12, 41], [32, 25]], w: 82, cw: 60, spoiler: true, fins: true },
+  titan: { lower: [[-54, -2], [-54, 30], [-38, 35], [46, 35], [66, 27], [70, 12], [68, -2]], cabin: [[-36, 35], [-24, 54], [20, 54], [40, 35]], w: 80, cw: 66, spoiler: false },
+  raptor: { lower: [[-60, -2], [-62, 15], [-28, 21], [22, 21], [86, 6], [88, -1]], cabin: [[-34, 21], [-20, 32], [8, 32], [32, 19]], w: 78, cw: 52, spoiler: false, fins: true },
+  drift: { lower: [[-54, -2], [-56, 20], [-30, 27], [32, 27], [64, 19], [78, 9], [76, -2]], cabin: [[-30, 27], [-16, 45], [14, 45], [34, 26]], w: 84, cw: 62, spoiler: true },
+  apex: { lower: [[-64, -2], [-66, 13], [-10, 19], [62, 13], [84, 6], [84, -2]], cabin: [[-32, 18], [-20, 27], [12, 27], [32, 16]], w: 85, cw: 50, spoiler: true },
 };
 
 // Detailed models for the three classic cars. Local frame: +x forward, +y up (0 = centre of mass, ground at -17), +z right.
@@ -720,6 +726,13 @@ function decalTexture(decal, base, accent) {
       case 'lightning': g.lineWidth = 8; for (let k = 0; k < 3; k++) { g.beginPath(); let y = h * (0.3 + k * 0.2); g.moveTo(0, y); for (let x = 0; x < w; x += 24) { y += (Math.random() - 0.5) * 40; g.lineTo(x, y); } g.stroke(); } break;
       case 'dots': for (let i = 0; i < 40; i++) { g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 6 + Math.random() * 10, 0, Math.PI * 2); g.fill(); } break;
       case 'camo': for (let i = 0; i < 60; i++) { g.fillStyle = pick([ac, '#2f3a24', '#58613d', hex2css(base)]); g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 10 + Math.random() * 25, 6 + Math.random() * 14, Math.random() * 3, 0, Math.PI * 2); g.fill(); } break;
+      case 'hexes': { g.lineWidth = 3; for (let y = 0; y < h + 30; y += 26) for (let x = 0; x < w + 30; x += 30) { const oy = (Math.round(x / 30) % 2) * 13; g.beginPath(); for (let a = 0; a < 6; a++) { const an = a / 6 * Math.PI * 2 + 0.52, px = x + Math.cos(an) * 14, py = y + oy + Math.sin(an) * 14; a ? g.lineTo(px, py) : g.moveTo(px, py); } g.closePath(); g.stroke(); } break; }
+      case 'waves': g.lineWidth = 6; for (let k = 0; k < 7; k++) { g.beginPath(); const y = h * (0.12 + k * 0.12); for (let x = 0; x <= w; x += 8) g.lineTo(x, y + Math.sin(x / 26 + k) * 10); g.stroke(); } break;
+      case 'circuit': { g.lineWidth = 3; for (let i = 0; i < 26; i++) { g.beginPath(); let x = Math.random() * w, y = Math.random() * h; g.moveTo(x, y); for (let s = 0; s < 4; s++) { if (Math.random() < 0.5) x += (Math.random() - 0.5) * 80; else y += (Math.random() - 0.5) * 80; g.lineTo(x, y); } g.stroke(); g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill(); } break; }
+      case 'splatter': for (let i = 0; i < 50; i++) { g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 2 + Math.random() * 16, 0, Math.PI * 2); g.fill(); } break;
+      case 'grid': g.lineWidth = 2; for (let x = 0; x <= w; x += 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y <= h; y += 24) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } break;
+      case 'scales': for (let y = 0; y < h + 20; y += 16) for (let x = 0; x < w + 20; x += 20) { const oy = (Math.round(x / 20) % 2) * 8; g.beginPath(); g.arc(x, y + oy, 12, Math.PI * 0.15, Math.PI * 0.85); g.stroke(); } break;
+      case 'tribal': g.lineWidth = 7; for (let k = 0; k < 5; k++) { g.beginPath(); const y = h * (0.2 + k * 0.15); g.moveTo(0, y); g.bezierCurveTo(w * 0.3, y - 40, w * 0.6, y + 40, w, y - 10); g.stroke(); } break;
     }
     // panel line + shading
     g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, 0, w, h * 0.06); g.fillRect(0, h * 0.94, w, h * 0.06);
@@ -759,6 +772,14 @@ function buildCar(car) {
   }
   if (shape.fins) for (const z of [-1, 1]) { const f = new THREE.Mesh(new THREE.BoxGeometry(30, 14, 3), new THREE.MeshStandardMaterial({ color: accent })); f.position.set(-50, 22, z * 30); f.rotation.z = 0.4; model.add(f); }
   const fr = shape.lower[shape.lower.length - 2];
+  const rr = shape.lower[0];
+  const detMat = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.6, metalness: 0.3 });
+  const split = new THREE.Mesh(new THREE.BoxGeometry(12, 3, shape.w * 0.92), detMat); split.position.set(fr[0] + 2, 1, 0); model.add(split);
+  const diff = new THREE.Mesh(new THREE.BoxGeometry(10, 4, shape.w * 0.8), detMat); diff.position.set(rr[0] + 4, 2, 0); model.add(diff);
+  for (const z of [-1, 1]) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(fr[0] - rr[0], 5, 3), detMat); skirt.position.set((fr[0] + rr[0]) / 2, 2, z * (shape.w / 2 - 1)); model.add(skirt);
+    const mir = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 8), new THREE.MeshStandardMaterial({ color: accent, roughness: 0.4 })); mir.position.set(shape.cabin[0][0] + 2, shape.cabin[0][1] + 2, z * (shape.cw / 2 + 2)); model.add(mir);
+  }
   meta = { front: [fr[0], fr[1]], rear: [shape.lower[0][0], 12], roofX0, roofX1, roofY, w: shape.w, lightW: 0.32 };
   }
   // lights
@@ -778,7 +799,7 @@ function buildCar(car) {
   const b = car.body;
   const wheels = [];
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.9 });
-  const rimCol = { classic: 0xc0c6cf, spinner: 0xe8e8e8, neon: 0x30f0ff, gold: 0xffc83a, offroad: 0x333333, star: 0xff4fd8 }[lo.wheels || 'classic'];
+  const rimCol = ({ classic: 0xc0c6cf, spinner: 0xe8e8e8, neon: 0x30f0ff, gold: 0xffc83a, offroad: 0x333333, star: 0xff4fd8, chrome: 0xf2f6ff, carbon: 0x2a2d33, blades: 0xd8dde6, lotus: 0x7fe0a0, turbine: 0x9fb0cf, spikes: 0xcc3333, retro: 0xffcf6a, galaxy: 0x8a5cff, flame: 0xff6a1a })[lo.wheels || 'classic'] || 0xc0c6cf;
   const rimMat = new THREE.MeshStandardMaterial({ color: rimCol, metalness: 0.8, roughness: 0.25, emissive: lo.wheels === 'neon' ? 0x30f0ff : 0x000000, emissiveIntensity: 0.6 });
   for (const [x, r] of [[b.wf, b.rf], [b.wb, b.rb]]) for (const z of [-1, 1]) {
     const pivot = new THREE.Group(); pivot.position.set(x, r - PHYS.REST_HEIGHT, z * (meta.w / 2 - 2));
@@ -786,6 +807,8 @@ function buildCar(car) {
     const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, lo.wheels === 'offroad' ? 16 : 12, 18), tireMat); tire.rotation.x = Math.PI / 2; spin.add(tire);
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.62, r * 0.62, 13, lo.wheels === 'star' ? 5 : 10), rimMat); rim.rotation.x = Math.PI / 2; spin.add(rim);
     const spoke = new THREE.Mesh(new THREE.BoxGeometry(r * 1.1, r * 0.2, 13.5), tireMat); spin.add(spoke);
+    for (let sk = 1; sk < 4; sk++) { const sp2 = new THREE.Mesh(new THREE.BoxGeometry(r * 1.1, r * 0.16, 13.5), rimMat); sp2.rotation.z = sk * Math.PI / 4; spin.add(sp2); }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.22, r * 0.22, 14, 8), rimMat); hub.rotation.x = Math.PI / 2; spin.add(hub);
     model.add(pivot);
     wheels.push({ pivot, spin, front: x > 0 });
   }
@@ -821,6 +844,14 @@ function addTopper(model, t, x0, x1, y, accent, team) {
   if (t === 'propeller') { const c = new THREE.Mesh(new THREE.SphereGeometry(12, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(TEAM_COLORS[team].light)); g.add(c); const p = new THREE.Mesh(new THREE.BoxGeometry(36, 1.5, 5), M(0xff3030)); p.position.y = 14; p.userData.spin = true; g.add(p); g.userData.prop = p; }
   if (t === 'cone') { const c = new THREE.Mesh(new THREE.ConeGeometry(10, 28, 12), M(0xff7a1a)); c.position.y = 14; g.add(c); const s = new THREE.Mesh(new THREE.CylinderGeometry(6.6, 7.6, 5, 12), M(0xffffff)); s.position.y = 14; g.add(s); }
   if (t === 'horns') for (const z of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(4, 18, 8), M(0xcc1111)); h.position.set(0, 8, z * 12); h.rotation.x = z * 0.4; g.add(h); }
+  if (t === 'antlers') for (const z of [-1, 1]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 20, 5), M(0x8a5a2a)); b.position.set(0, 10, z * 6); b.rotation.z = z * 0.5; g.add(b); for (let i = 0; i < 3; i++) { const t2 = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 8, 5), M(0x8a5a2a)); t2.position.set(0, 10 + i * 5, z * (10 + i * 2)); t2.rotation.x = z * 0.9; g.add(t2); } }
+  if (t === 'mohawk') for (let i = 0; i < 7; i++) { const s = new THREE.Mesh(new THREE.ConeGeometry(3, 8 + Math.sin(i) * 3, 4), M(0xff3b7a)); s.position.set((i - 3) * 5, 6, 0); g.add(s); }
+  if (t === 'star') { const s = new THREE.Mesh(new THREE.OctahedronGeometry(11), M(0xffd23a, 0x553300)); s.position.y = 10; s.scale.z = 0.4; g.add(s); }
+  if (t === 'flower') { const c = new THREE.Mesh(new THREE.SphereGeometry(5, 8, 6), M(0xffd23a)); c.position.y = 10; g.add(c); for (let i = 0; i < 6; i++) { const pl = new THREE.Mesh(new THREE.SphereGeometry(5, 8, 6), M(0xff5fb6)); pl.position.set(Math.cos(i * 1.047) * 9, 10, Math.sin(i * 1.047) * 9); pl.scale.set(1, 0.4, 1); g.add(pl); } }
+  if (t === 'cube') { const c = new THREE.Mesh(new THREE.BoxGeometry(16, 16, 16), M(TEAM_COLORS[team].main, TEAM_COLORS[team].main)); c.position.y = 12; c.rotation.set(0.4, 0.4, 0); g.add(c); }
+  if (t === 'pumpkin') { const c = new THREE.Mesh(new THREE.SphereGeometry(12, 12, 10), M(0xff7a1a)); c.position.y = 10; c.scale.y = 0.85; g.add(c); const st = new THREE.Mesh(new THREE.CylinderGeometry(2, 3, 6, 5), M(0x3a7a3c)); st.position.y = 20; g.add(st); }
+  if (t === 'sombrero') { const br = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 2, 16), M(0xd9a441)); br.position.y = 6; g.add(br); const cr = new THREE.Mesh(new THREE.CylinderGeometry(8, 10, 12, 16), M(0xd9a441)); cr.position.y = 12; g.add(cr); }
+  if (t === 'fin') { const f = new THREE.Mesh(new THREE.ConeGeometry(10, 22, 3), M(TEAM_COLORS[team].light)); f.position.y = 12; f.rotation.y = Math.PI / 2; f.scale.z = 0.3; g.add(f); }
   model.userData.topper = g;
 }
 function addAntenna(model, t, x, y, z, team) {
@@ -834,6 +865,15 @@ function addAntenna(model, t, x, y, z, team) {
   if (t === 'star') top.add(new THREE.Mesh(new THREE.OctahedronGeometry(8), new THREE.MeshBasicMaterial({ color: 0xffd23a })));
   if (t === 'heart') top.add(new THREE.Mesh(new THREE.SphereGeometry(7, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff3b7a })));
   if (t === 'bolt') top.add(new THREE.Mesh(new THREE.ConeGeometry(5, 16, 4), new THREE.MeshBasicMaterial({ color: 0xffe23a })));
+  if (t === 'diamond') top.add(new THREE.Mesh(new THREE.OctahedronGeometry(7), new THREE.MeshStandardMaterial({ color: 0x9fe8ff, metalness: 0.6, roughness: 0.1 })));
+  if (t === 'skull') { top.add(new THREE.Mesh(new THREE.SphereGeometry(7, 10, 8), new THREE.MeshStandardMaterial({ color: 0xf0f0e8 }))); const j = new THREE.Mesh(new THREE.BoxGeometry(8, 4, 6), new THREE.MeshStandardMaterial({ color: 0xf0f0e8 })); j.position.y = -6; top.add(j); }
+  if (t === 'cherry') for (const x of [-4, 4]) { const m = new THREE.Mesh(new THREE.SphereGeometry(5, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd0202a })); m.position.set(x, -4, 0); top.add(m); }
+  if (t === 'ring') top.add(new THREE.Mesh(new THREE.TorusGeometry(6, 2, 8, 16), new THREE.MeshStandardMaterial({ color: 0xffc83a, metalness: 0.9, roughness: 0.2 })));
+  if (t === 'pennant') { const f = new THREE.Mesh(new THREE.PlaneGeometry(20, 10), new THREE.MeshBasicMaterial({ color: tc.light, side: THREE.DoubleSide })); f.position.set(-10, -4, 0); top.add(f); }
+  if (t === 'dice') { const d = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshStandardMaterial({ color: 0xffffff })); d.rotation.set(0.5, 0.5, 0); top.add(d); }
+  if (t === 'note') top.add(new THREE.Mesh(new THREE.SphereGeometry(5, 8, 6), new THREE.MeshBasicMaterial({ color: 0x111111 })));
+  if (t === 'spiral') for (let i = 0; i < 14; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(1.8, 6, 5), new THREE.MeshBasicMaterial({ color: tc.main })); const a = i * 0.6; b.position.set(Math.cos(a) * 5, i * 1.4 - 10, Math.sin(a) * 5); top.add(b); }
+  if (t === 'crown') for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(new THREE.ConeGeometry(2, 7, 4), new THREE.MeshStandardMaterial({ color: 0xffd23a, emissive: 0x553300 })); s.position.set((i - 2) * 3.2, 0, 0); top.add(s); }
   model.userData.antenna = g;
 }
 
